@@ -63,6 +63,7 @@ export function MultiplayerConsole({ schema, initialRoomCode, onBackToSolo }: Pr
   const [error, setError] = useState<string | null>(null);
 
   const [directiveText, setDirectiveText] = useState('');
+  const [privateAiReply, setPrivateAiReply] = useState('');
   const [chatInput, setChatInput] = useState('');
   const [drawer, setDrawer] = useState<'none' | 'history' | 'recon'>('none');
   const [remainingSec, setRemainingSec] = useState<number>(600);
@@ -190,13 +191,23 @@ export function MultiplayerConsole({ schema, initialRoomCode, onBackToSolo }: Pr
   const handleLockDirective = async () => {
     if (!room || !playerId || !directiveText.trim()) return;
     setError(null);
-    const text = directiveText.trim();
-    if (!sendWs({ type: 'lock_order', action: '', free_text: text, deal_response: 'ignore' })) {
+    const internalText = directiveText.trim();
+    const aiReplyText = privateAiReply.trim();
+    if (
+      !sendWs({
+        type: 'lock_order',
+        action: '',
+        internal_directive: internalText,
+        ai_message: aiReplyText,
+        deal_response: 'ignore',
+      })
+    ) {
       try {
         setRoom(
           await api.lockRoomOrder(room.code, {
             player_id: playerId,
-            free_text: text,
+            internal_directive: internalText,
+            ai_message: aiReplyText,
             deal_response: 'ignore',
           }),
         );
@@ -205,6 +216,7 @@ export function MultiplayerConsole({ schema, initialRoomCode, onBackToSolo }: Pr
       }
     }
     setDirectiveText('');
+    setPrivateAiReply('');
   };
 
   const handleSendChat = async () => {
@@ -245,10 +257,12 @@ export function MultiplayerConsole({ schema, initialRoomCode, onBackToSolo }: Pr
           </div>
 
           <p className="text-sm text-slate-300 leading-relaxed">
-            Up to 3 delegates debate in <code className="font-mono text-cyan-300">#WAR-ROOM</code>{' '}
-            while the autonomous AI sends secret <code className="font-mono text-amber-300">EYES ONLY</code>{' '}
-            whispers to divide you. Type your secret directive in plain English before the AI’s clock
-            expires.
+            Three separate channels define the War Room: debate teammates in{' '}
+            <code className="font-mono text-cyan-300">#WAR-ROOM</code> (hidden from the AI), trade
+            secret <code className="font-mono text-violet-300">EYES ONLY</code> messages privately
+            with the AI (hidden from teammates), and lock in your{' '}
+            <code className="font-mono text-amber-300">Sealed Internal Order</code> (hidden from
+            everyone).
           </p>
 
           <div className="flex gap-2">
@@ -629,30 +643,89 @@ export function MultiplayerConsole({ schema, initialRoomCode, onBackToSolo }: Pr
               </div>
             )}
 
-            {room.my_whisper && (
-              <div className="panel p-4 bg-amber-950/20 border-amber-500/50 space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] font-mono text-amber-300 font-bold">
+            {/* CHANNEL 2: PRIVATE EYES ONLY AI WHISPER + OPTIONAL PRIVATE REPLY TO AI */}
+            {room.my_seat && (
+              <div className="panel p-4 bg-violet-950/20 border-violet-500/45 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-violet-300 font-bold">
                   <span className="flex items-center gap-1.5">
                     <EyeOff className="w-3.5 h-3.5" />
-                    {room.my_whisper.headline}
+                    {room.my_whisper
+                      ? room.my_whisper.headline
+                      : `EYES ONLY // PRIVATE BACK-CHANNEL WITH ${sess.ai_doctrine.codename}`}
                   </span>
-                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/20">
-                    PRIVATE · ONLY YOU SEE THIS
+                  <span className="text-[9px] px-2 py-0.5 rounded bg-violet-500/20 border border-violet-500/40 text-violet-200">
+                    PRIVATE · HIDDEN FROM TEAMMATES
                   </span>
                 </div>
-                <p className="text-xs text-amber-50 leading-relaxed">{room.my_whisper.body}</p>
+
+                {room.my_whisper && (
+                  <p className="text-xs text-violet-50 leading-relaxed">{room.my_whisper.body}</p>
+                )}
+
+                {room.my_ai_thread && room.my_ai_thread.length > 0 && (
+                  <div className="space-y-1.5 pt-2 border-t border-violet-500/25">
+                    <div className="text-[9px] font-mono uppercase tracking-wider text-violet-400">
+                      Your Private Back-Channel Log (Last {Math.min(4, room.my_ai_thread.length)})
+                    </div>
+                    {room.my_ai_thread.slice(-4).map((msg, idx) => (
+                      <div
+                        key={idx}
+                        className={`text-[11px] px-2.5 py-1.5 rounded border ${
+                          msg.role === 'user'
+                            ? 'bg-slate-950/75 border-violet-500/30 text-violet-100'
+                            : 'bg-violet-950/40 border-violet-500/25 text-slate-100'
+                        }`}
+                      >
+                        <span className="font-mono text-[9px] uppercase text-violet-300 mr-1.5">
+                          {msg.role === 'user' ? 'You → AI:' : `${sess.ai_doctrine.codename}:`}
+                        </span>
+                        {msg.content}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {room.status === 'playing' && (
+                  <div className="pt-2 border-t border-violet-500/25 space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] font-mono">
+                      <span className="text-violet-200 uppercase">
+                        Private Reply to {sess.ai_doctrine.codename}
+                      </span>
+                      <span className="text-violet-400">OPTIONAL · AI READS THIS</span>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={privateAiReply}
+                      onChange={(e) => setPrivateAiReply(e.target.value)}
+                      onKeyDown={(e) => {
+                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && directiveText.trim()) {
+                          e.preventDefault();
+                          void handleLockDirective();
+                        }
+                      }}
+                      placeholder={`Whisper privately to ${sess.ai_doctrine.codename} — negotiate a side-deal, accept/reject offers, or bluff behind your teammates' backs... (leave blank to stay silent)`}
+                      className="w-full bg-slate-950/90 border border-violet-500/35 focus:border-violet-400 rounded-xl p-2.5 text-xs text-violet-50 placeholder:text-slate-500 focus:outline-none resize-none leading-relaxed"
+                    />
+                  </div>
+                )}
               </div>
             )}
 
-            {/* FREE-TEXT SECRET DIRECTIVE BOX — NO BUTTON WALL! */}
-            <div className="panel p-4 bg-[#060a10] border-slate-700/80 space-y-2.5">
-              <div className="flex items-center justify-between text-[11px] font-mono">
-                <span className="text-amber-300 flex items-center gap-1.5 uppercase">
+            {/* CHANNEL 3 (REQUIRED): SEALED INTERNAL ORDER — HIDDEN FROM AI & TEAMMATES */}
+            <div className="panel p-4 bg-[#080b10] border-amber-500/40 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                <span className="text-amber-300 flex items-center gap-1.5 uppercase font-bold">
                   <Lock className="w-3.5 h-3.5" />
-                  Secret Directive ({room.my_seat ? room.seats_meta[room.my_seat]?.title : 'Observer'})
+                  Sealed Internal Order ({room.my_seat ? room.seats_meta[room.my_seat]?.title : 'Observer'})
                 </span>
-                {myLocked && (
-                  <span className="text-emerald-300">Order Locked — Waiting for other seats...</span>
+                {myLocked ? (
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-500/40 text-emerald-200">
+                    LOCKED IN · WAITING FOR OTHER SEATS
+                  </span>
+                ) : (
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200">
+                    REQUIRED · HIDDEN FROM AI &amp; TEAMMATES
+                  </span>
                 )}
               </div>
               <textarea
@@ -666,27 +739,31 @@ export function MultiplayerConsole({ schema, initialRoomCode, onBackToSolo }: Pr
                     void handleLockDirective();
                   }
                 }}
-                placeholder="Type your secret directive for this cycle in plain English (other players never see what you typed until fallout hits)..."
-                className="w-full bg-slate-950 border border-slate-700 focus:border-amber-400 rounded-xl p-3 text-sm text-white placeholder:text-slate-500 focus:outline-none resize-none"
+                placeholder="What do you ACTUALLY order your bloc to execute this week? Neither the AI nor your teammates see this text..."
+                className="w-full bg-slate-950 border border-amber-500/35 focus:border-amber-400 rounded-xl p-3 text-sm text-white placeholder:text-slate-500 focus:outline-none resize-none"
               />
               <button
                 onClick={() => void handleLockDirective()}
                 disabled={room.status !== 'playing' || !room.my_seat || !directiveText.trim()}
                 className="w-full py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs font-mono uppercase tracking-wider cursor-pointer disabled:opacity-40"
               >
-                {myLocked ? 'UPDATE LOCKED DIRECTIVE' : 'LOCK IN SECRET DIRECTIVE'}
+                {myLocked
+                  ? 'UPDATE LOCKED ORDER'
+                  : privateAiReply.trim()
+                    ? 'LOCK ORDER & SEND PRIVATE AI REPLY'
+                    : 'LOCK IN SEALED ORDER'}
               </button>
             </div>
           </div>
 
-          {/* RIGHT (5 cols): LIVE #WAR-ROOM SHARED CHANNEL */}
-          <div className="lg:col-span-5 panel flex flex-col h-[600px] overflow-hidden bg-[#05080e]">
+          {/* RIGHT (5 cols): CHANNEL 1 — LIVE #WAR-ROOM SHARED HUMAN CHANNEL */}
+          <div className="lg:col-span-5 panel flex flex-col h-[640px] overflow-hidden bg-[#05080e]">
             <div className="panel-header bg-slate-950">
               <span className="text-xs font-mono text-cyan-300 flex items-center gap-1.5">
                 <MessageSquare className="w-3.5 h-3.5" />
-                #WAR-ROOM · SHARED CHANNEL
+                #WAR-ROOM · HUMAN DELEGATES ONLY
               </span>
-              <span className="text-[10px] font-mono text-slate-500">Debate or bluff</span>
+              <span className="text-[10px] font-mono text-emerald-400">AI CANNOT READ THIS</span>
             </div>
             <div className="flex-1 p-3 space-y-2 overflow-y-auto text-xs font-mono">
               {room.chat.map((m) => (

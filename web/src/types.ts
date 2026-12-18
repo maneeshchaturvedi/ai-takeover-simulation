@@ -200,6 +200,7 @@ export interface TimelineTurn {
   date: string;
   human_action: string;
   human_text?: string;
+  ai_message?: string;
   execution_summary?: string;
   fallout?: string;
   ai_action: string;
@@ -376,8 +377,15 @@ export interface RoomView {
   my_player_id: string | null;
   my_seat: string | null;
   my_action_menu: ActionSpec[];
-  my_order: { action: string; deal_response: string; note: string } | null;
+  my_order: {
+    action: string;
+    internal_directive?: string;
+    ai_message?: string;
+    deal_response: string;
+    note?: string;
+  } | null;
   my_whisper: Communique | null;
+  my_ai_thread?: Array<{ role: string; content: string }>;
   chat: RoomChatMsg[];
   session: SessionPayload;
 }

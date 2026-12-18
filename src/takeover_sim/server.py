@@ -127,6 +127,8 @@ class CreateSessionRequest(BaseModel):
 
 class StepSessionRequest(BaseModel):
     human_action: str | None = None
+    internal_directive: str = ""
+    ai_message: str = ""
     free_text: str = ""
     deal_response: str = "ignore"
     diplomatic_message: str = ""
@@ -192,6 +194,8 @@ class RoomStartRequest(BaseModel):
 class RoomOrderRequest(BaseModel):
     player_id: str
     action: str = ""
+    internal_directive: str = ""
+    ai_message: str = ""
     free_text: str = ""
     deal_response: str = "ignore"
     note: str = ""
@@ -546,6 +550,8 @@ def create_app(root: Path | None = None) -> FastAPI:
         try:
             return sess.step_turn(
                 human_action=req.human_action,
+                internal_directive=req.internal_directive,
+                ai_message=req.ai_message,
                 free_text=req.free_text,
                 deal_response=req.deal_response,
                 diplomatic_message=req.diplomatic_message,
@@ -729,6 +735,8 @@ def create_app(root: Path | None = None) -> FastAPI:
             room.lock_order(
                 req.player_id,
                 req.action,
+                internal_directive=req.internal_directive,
+                ai_message=req.ai_message,
                 free_text=req.free_text,
                 deal_response=req.deal_response,
                 note=req.note,
@@ -779,6 +787,8 @@ def create_app(root: Path | None = None) -> FastAPI:
                         room.lock_order(
                             player_id,
                             str(msg.get("action", "")),
+                            internal_directive=str(msg.get("internal_directive", "")),
+                            ai_message=str(msg.get("ai_message", "")),
                             free_text=str(msg.get("free_text", "")),
                             deal_response=str(msg.get("deal_response", "ignore")),
                             note=str(msg.get("note", "")),

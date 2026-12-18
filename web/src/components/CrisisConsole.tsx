@@ -99,7 +99,8 @@ export function CrisisConsole({
   const [session, setSession] = useState<SessionPayload | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [freeText, setFreeText] = useState('');
+  const [internalDirective, setInternalDirective] = useState('');
+  const [aiMessage, setAiMessage] = useState('');
   const [timedMode, setTimedMode] = useState(true);
   const [remainingSec, setRemainingSec] = useState<number>(600);
   const [drawer, setDrawer] = useState<'none' | 'history' | 'recon'>('none');
@@ -151,7 +152,8 @@ export function CrisisConsole({
         overrides,
       });
       syncSession(res);
-      setFreeText('');
+      setInternalDirective('');
+      setAiMessage('');
       setDrawer('none');
       onClearInitial?.();
     } catch (e) {
@@ -162,26 +164,29 @@ export function CrisisConsole({
   };
 
   const transmitDirective = useCallback(
-    async (textOverride?: string, dealOverride?: 'accept' | 'reject' | 'ignore') => {
+    async (directiveOverride?: string, dealOverride?: 'accept' | 'reject' | 'ignore') => {
       if (!session || session.finished || busy) return;
-      const bodyText = (textOverride ?? freeText).trim();
-      if (!bodyText && !dealOverride) return;
+      const orderText = (directiveOverride ?? internalDirective).trim();
+      const hotlineText = directiveOverride ? '' : aiMessage.trim();
+      if (!orderText && !dealOverride) return;
       setBusy(true);
       setError(null);
       try {
         const res = await api.stepSession(session.session_id, {
-          free_text: bodyText || (dealOverride === 'accept' ? 'We accept your proposal.' : 'We reject your proposal.'),
+          internal_directive: orderText || 'Maintain current ministerial posture.',
+          ai_message: hotlineText,
           deal_response: dealOverride ?? 'ignore',
         });
         syncSession(res);
-        setFreeText('');
+        setInternalDirective('');
+        setAiMessage('');
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {
         setBusy(false);
       }
     },
-    [session, busy, freeText, syncSession],
+    [session, busy, internalDirective, aiMessage, syncSession],
   );
 
   const handleStanceChange = async (nextStance: string) => {
@@ -271,20 +276,26 @@ export function CrisisConsole({
                   crisis line.
                 </p>
                 <div className="space-y-2.5 pt-1 text-xs text-slate-300">
+                  <div className="p-3 rounded-lg bg-slate-900/80 border border-cyan-500/35">
+                    <strong className="text-cyan-300 font-mono">
+                      TWO CHANNELS — SPEECH VS. ORDERS:
+                    </strong>{' '}
+                    What you type in the <strong className="text-cyan-200">AI Hotline</strong> goes
+                    directly to the AI (negotiate, stall, accept/reject offers, or bluff). Your{' '}
+                    <strong className="text-amber-200">Sealed Internal Directive</strong> is hidden
+                    from the AI and is what your ministries actually execute.
+                  </div>
                   <div className="p-3 rounded-lg bg-slate-900/80 border border-slate-800">
                     <strong className="text-amber-300 font-mono">NO BUTTONS, NO SPOILERS:</strong>{' '}
-                    Simply type what you decide, propose, bluff, or order in plain English. Impact
-                    is never revealed beforehand — you judge and bear the consequences.
+                    Write in plain English — no move buttons and no previewed impacts. Judge the
+                    plain-English recon and bear the consequences.
                   </div>
                   <div className="p-3 rounded-lg bg-slate-900/80 border border-slate-800">
-                    <strong className="text-cyan-300 font-mono">10-MINUTE RESPONSE WINDOW:</strong>{' '}
-                    You start with up to 10 minutes per cycle to read plain-English recon and think.
-                    As the AI gains leverage, it compresses your clock.
-                  </div>
-                  <div className="p-3 rounded-lg bg-slate-900/80 border border-slate-800">
-                    <strong className="text-rose-300 font-mono">ENGINE BLACK SWANS:</strong>{' '}
-                    Unexpected crises strike organically from the simulation engine — never on your
-                    schedule.
+                    <strong className="text-rose-300 font-mono">
+                      10-MIN CLOCK &amp; ENGINE BLACK SWANS:
+                    </strong>{' '}
+                    Start with 10 minutes per cycle; as the AI gains leverage, it compresses your
+                    window. Unexpected crises and AI breakthroughs fire organically from the engine.
                   </div>
                 </div>
               </div>
@@ -803,14 +814,48 @@ export function CrisisConsole({
               </div>
               <p className="text-xs text-slate-200 leading-relaxed">{session.pending_offer.pitch}</p>
               <div className="text-[11px] text-slate-400">
-                Respond directly in your message below (accept, reject, counter, or ignore).
+                Accept, reject, or bluff in your hotline reply below — your sealed internal order
+                still decides what your ministries actually do.
               </div>
+            </div>
+          )}
+
+          {/* CHANNEL 1 (OPTIONAL): DIRECT HOTLINE REPLY READ BY THE AI */}
+          {!session.finished && (
+            <div className="pt-3 mt-3 border-t border-cyan-500/25 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                <span className="text-cyan-300 uppercase tracking-wider flex items-center gap-1.5">
+                  <Radio className="w-3.5 h-3.5" />
+                  Reply to {session.ai_doctrine.codename}
+                </span>
+                <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-200">
+                  OPTIONAL · AI READS THIS DIRECTLY
+                </span>
+              </div>
+              <textarea
+                rows={2}
+                value={aiMessage}
+                disabled={busy}
+                onChange={(e) => setAiMessage(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && internalDirective.trim()) {
+                    e.preventDefault();
+                    void transmitDirective();
+                  }
+                }}
+                placeholder={
+                  session.pending_offer
+                    ? `Speak to ${session.ai_doctrine.codename}: accept or reject the proposal, stall, counter, or bluff... (leave blank to stay silent)`
+                    : `Speak directly to ${session.ai_doctrine.codename}: negotiate, challenge its claims, stall, or bluff... (leave blank to stay silent)`
+                }
+                className="w-full bg-slate-950/90 border border-cyan-500/35 focus:border-cyan-400 rounded-xl p-3 text-sm text-cyan-50 placeholder:text-slate-500 focus:outline-none resize-none leading-relaxed"
+              />
             </div>
           )}
         </div>
       )}
 
-      {/* 4. FREE-TEXT RESPONSE TERMINAL — OR CLOSED CHANNEL FOOTER ON ENDING */}
+      {/* 4. CHANNEL 2 (REQUIRED): SEALED INTERNAL DIRECTIVE — HIDDEN FROM THE AI */}
       {session.finished ? (
         <div className="panel p-4 bg-slate-950 border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs font-mono text-slate-400">
@@ -835,38 +880,47 @@ export function CrisisConsole({
           </div>
         </div>
       ) : (
-        <div className="panel p-5 bg-[#060a10] border-slate-700/80 space-y-3">
-          <div className="flex items-center justify-between text-[11px] font-mono">
-            <span className="text-amber-300 uppercase tracking-wider">
-              &gt; Your Response &amp; Orders (Plain English)
+        <div className="panel p-5 bg-[#080b10] border-amber-500/40 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+            <span className="text-amber-300 uppercase tracking-wider flex items-center gap-1.5 font-bold">
+              <Lock className="w-3.5 h-3.5" />
+              Sealed Internal Directive (Your Ministries Only)
             </span>
-            <span className="text-slate-500">{session.deadline.reason}</span>
+            <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-200">
+              REQUIRED · HIDDEN FROM AI
+            </span>
           </div>
           <textarea
             rows={3}
-            value={freeText}
+            value={internalDirective}
             disabled={busy}
-            onChange={(e) => setFreeText(e.target.value)}
+            onChange={(e) => setInternalDirective(e.target.value)}
             onKeyDown={(e) => {
               if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                 e.preventDefault();
                 void transmitDirective();
               }
             }}
-            placeholder="Write what you order your ministries to do, or say directly to the AI... (e.g. 'Audit the grid meters secretly while keeping negotiations open', 'Transfer food authority to local mayors', 'Leak the classified power logs to the press', or 'Accept the sanctuary deal for our entourage')."
-            className="w-full bg-slate-950 border border-slate-700 focus:border-amber-400 rounded-xl p-3.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none resize-none leading-relaxed"
+            placeholder="What do you ACTUALLY order your ministries to execute this week? The AI never sees this box (e.g. 'Audit the grid meters secretly', 'Transfer food authority to local mayors', 'Leak the classified power logs to journalists', or 'Fortify our enclave')."
+            className="w-full bg-slate-950 border border-amber-500/35 focus:border-amber-400 rounded-xl p-3.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none resize-none leading-relaxed"
           />
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-[11px] font-mono text-slate-500">
-              Outcomes are never previewed. Press ⌘/Ctrl + Enter to transmit.
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="text-[11px] font-mono text-slate-400">
+              {aiMessage.trim()
+                ? 'Will send hotline reply to AI + execute your sealed internal order.'
+                : 'No hotline reply — will stay silent on the AI channel and execute your sealed order.'}
             </span>
             <button
               onClick={() => void transmitDirective()}
-              disabled={busy || !freeText.trim()}
+              disabled={busy || !internalDirective.trim()}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs font-mono uppercase tracking-wider cursor-pointer disabled:opacity-40"
             >
               <Send className="w-3.5 h-3.5" />
-              {busy ? 'EXECUTING CYCLE...' : 'TRANSMIT DIRECTIVE'}
+              {busy
+                ? 'EXECUTING WEEK...'
+                : aiMessage.trim()
+                  ? 'TRANSMIT & EXECUTE WEEK'
+                  : 'EXECUTE SEALED ORDER'}
             </button>
           </div>
         </div>
@@ -917,10 +971,18 @@ export function CrisisConsole({
                           Rewind &amp; Fork
                         </button>
                       </div>
+                      {t.ai_message && (
+                        <div className="text-xs text-cyan-100 bg-cyan-950/30 p-2.5 rounded border border-cyan-500/30">
+                          <span className="font-mono text-[10px] text-cyan-300 uppercase block mb-0.5">
+                            Said on AI Hotline:
+                          </span>
+                          “{t.ai_message}”
+                        </div>
+                      )}
                       {t.human_text && (
-                        <div className="text-xs text-slate-200 bg-slate-950/80 p-2.5 rounded border border-slate-800">
+                        <div className="text-xs text-slate-200 bg-slate-950/80 p-2.5 rounded border border-amber-500/25">
                           <span className="font-mono text-[10px] text-amber-400 uppercase block mb-0.5">
-                            You wrote:
+                            Sealed Internal Order:
                           </span>
                           “{t.human_text}”
                         </div>

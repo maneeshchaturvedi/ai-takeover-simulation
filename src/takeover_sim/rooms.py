@@ -12,7 +12,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from takeover_sim.actions import ACTIONS, action_names
-from takeover_sim.interpreter import interpret_directive
+from takeover_sim.diplomacy import build_human_sitrep
+from takeover_sim.fog import compute_fog_view
+from takeover_sim.interpreter import (
+    generate_live_ai_reply,
+    interpret_directive,
+    parse_deal_reply,
+)
 from takeover_sim.session import SimulationSession, create_wargame_session
 
 HUMAN_SEATS: tuple[str, ...] = ("governments", "corporations", "resistance")
@@ -65,8 +71,9 @@ class PendingOrder:
     seat: str
     player_id: str
     action: str
+    internal_directive: str = ""
+    ai_message: str = ""
     deal_response: str = "ignore"
-    note: str = ""
     locked_at: float = field(default_factory=time.time)
 
 
@@ -127,6 +134,8 @@ class MultiplayerRoom:
         )
 
         self.pending_orders: dict[str, PendingOrder] = {}
+        self.seat_ai_threads: dict[str, list[dict[str, str]]] = {seat: [] for seat in HUMAN_SEATS}
+        self.seat_latest_reply: dict[str, dict[str, Any]] = {}
         self.deadline_epoch: float | None = None
         self.chat: list[dict[str, Any]] = [
             {
@@ -259,11 +268,13 @@ class MultiplayerRoom:
         player_id: str,
         action: str = "",
         *,
+        internal_directive: str = "",
+        ai_message: str = "",
         free_text: str = "",
         deal_response: str = "ignore",
         note: str = "",
     ) -> bool:
-        """Record a player's secret order (explicit action or plain-English free text)."""
+        """Record a player's sealed internal order + optional private EYES ONLY AI reply."""
         if self.status != "playing":
             raise ValueError("room is not currently in an active turn")
         player = self.players.get(player_id)
@@ -271,21 +282,34 @@ class MultiplayerRoom:
             raise ValueError("only seated players can issue orders")
 
         resolved_action = action.strip()
+        resolved_internal = (internal_directive or free_text).strip()
+        resolved_ai_msg = (ai_message or note).strip()
         resolved_deal = deal_response
-        resolved_note = (free_text or note).strip()
+
+        if (
+            resolved_deal == "ignore"
+            and player.seat == "governments"
+            and self.session.branch.pending_offer is not None
+            and (resolved_ai_msg or free_text.strip())
+        ):
+            resolved_deal = parse_deal_reply(
+                resolved_ai_msg or free_text.strip(),
+                self.session.branch.cfg,
+                self.session.branch.pending_offer,
+                use_live_llm=self.session.doctrine.live_llm_active,
+            )
+
         if not resolved_action:
             interp = interpret_directive(
                 player.seat,
-                resolved_note,
+                resolved_internal,
                 self.session.branch.cfg,
                 pending_offer=self.session.branch.pending_offer
-                if player.seat == "governments"
+                if (player.seat == "governments" and not resolved_ai_msg)
                 else None,
                 use_live_llm=self.session.doctrine.live_llm_active,
             )
             resolved_action = interp.action
-            if resolved_deal == "ignore" and interp.deal_response != "ignore":
-                resolved_deal = interp.deal_response
 
         if resolved_action not in action_names(player.seat):
             raise ValueError(f"'{resolved_action}' is not a legal action for {player.seat}")
@@ -294,8 +318,9 @@ class MultiplayerRoom:
             seat=player.seat,
             player_id=player_id,
             action=resolved_action,
+            internal_directive=resolved_internal[:400],
+            ai_message=resolved_ai_msg[:400],
             deal_response=resolved_deal,
-            note=resolved_note[:240],
         )
         self._push_system(f"{player.name} ({SEAT_META[player.seat]['title']}) locked in an order.")
 
@@ -318,7 +343,7 @@ class MultiplayerRoom:
     def _resolve_turn(self, *, timed_out: bool) -> None:
         occupied = self.occupied_seats()
         human_actions: dict[str, str] = {}
-        notes: list[str] = []
+        seat_ai_msgs: dict[str, str] = {}
         gov_deal_response = "ignore"
 
         for seat, player in occupied.items():
@@ -335,15 +360,52 @@ class MultiplayerRoom:
                 human_actions[seat] = order.action
                 if seat == "governments":
                     gov_deal_response = order.deal_response
-                if order.note:
-                    notes.append(f"[{seat}] {order.note}")
+                if order.ai_message:
+                    seat_ai_msgs[seat] = order.ai_message
+                    self.seat_ai_threads[seat].append({"role": "user", "content": order.ai_message})
 
         self.pending_orders.clear()
+        # Never pass any seat's private EYES ONLY message into the shared public broadcast;
+        # per-seat replies are generated strictly privately below in seat_latest_reply/threads.
         payload = self.session.step_turn(
             human_actions=human_actions,
+            ai_message="",
             deal_response=gov_deal_response,
-            diplomatic_message=" | ".join(notes),
         )
+
+        # Generate private EYES ONLY AI replies to any seat that messaged the AI privately
+        b = self.session.branch
+        cur = b.history[-1]
+        fog = compute_fog_view(cur, b.in_force, b.cfg, reveal_truth=False)
+        sitrep = build_human_sitrep(cur, fog, b.cfg, human_actor=self.session.human_actor)
+        base_whispers = payload.get("seat_whispers", {})
+        for seat, msg_text in seat_ai_msgs.items():
+            base_w = base_whispers.get(seat, {})
+            fallback_body = str(base_w.get("body", ""))
+            if not self.session.doctrine.live_llm_active:
+                reply_body = f'Re: "{msg_text[:120]}" — {fallback_body}'
+            else:
+                reply_body = generate_live_ai_reply(
+                    b.cfg,
+                    self.session.doctrine.codename,
+                    msg_text,
+                    sitrep,
+                    b.in_force["ai"],
+                    fallback_body,
+                    recent_history=self.seat_ai_threads[seat],
+                    seat_label=SEAT_META[seat]["title"],
+                )
+            self.seat_ai_threads[seat].append({"role": "assistant", "content": reply_body})
+            self.seat_latest_reply[seat] = {
+                **base_w,
+                "body": reply_body,
+                "meta": {
+                    **(base_w.get("meta") or {}),
+                    "eyes_only": True,
+                    "target_seat": seat,
+                    "replied_to": msg_text[:120],
+                },
+            }
 
         # Push concise Consequence Debrief into the shared War Room stream
         last_turn = payload.get("last_turn")
@@ -387,9 +449,11 @@ class MultiplayerRoom:
         my_seat = player.seat if player else None
         sess_payload = self.session.to_payload()
 
-        # Keep each player's [EYES ONLY] AI whisper strictly private!
+        # Keep each player's [EYES ONLY] AI whisper & private conversation strictly private!
         whispers = sess_payload.pop("seat_whispers", {})
-        my_whisper = whispers.get(my_seat) if my_seat else None
+        my_whisper = (
+            self.seat_latest_reply.get(my_seat) or whispers.get(my_seat) if my_seat else None
+        )
         my_order_obj = self.pending_orders.get(my_seat) if my_seat else None
         my_menu = [spec.__dict__ for spec in ACTIONS[my_seat]] if my_seat else []
 
@@ -410,13 +474,15 @@ class MultiplayerRoom:
             "my_order": (
                 {
                     "action": my_order_obj.action,
+                    "internal_directive": my_order_obj.internal_directive,
+                    "ai_message": my_order_obj.ai_message,
                     "deal_response": my_order_obj.deal_response,
-                    "note": my_order_obj.note,
                 }
                 if my_order_obj
                 else None
             ),
             "my_whisper": my_whisper,
+            "my_ai_thread": list(self.seat_ai_threads.get(my_seat, []))[-10:] if my_seat else [],
             "chat": self.chat[-80:],
             "session": sess_payload,
         }

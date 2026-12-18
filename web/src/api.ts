@@ -104,6 +104,8 @@ export const api = {
     sid: string,
     body: {
       human_action?: string | null;
+      internal_directive?: string;
+      ai_message?: string;
       free_text?: string;
       deal_response?: 'accept' | 'reject' | 'ignore';
       diplomatic_message?: string;
@@ -202,6 +204,8 @@ export const api = {
     body: {
       player_id: string;
       action?: string;
+      internal_directive?: string;
+      ai_message?: string;
       free_text?: string;
       deal_response?: string;
       note?: string;

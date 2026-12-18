@@ -297,7 +297,7 @@ def _detect_deal_response(text: str, pending_offer: DealOffer | None) -> str:
         r"\baccept\b",
         r"\bsign\b",
         r"\bagree\b",
-        r"\bdeal\b",
+        r"\b(?:it'?s a|we have a|you have a|that'?s a|make it a) deal\b",
         r"\bwe'?ll take it\b",
         r"\bapprove\b",
         r"\byes\b",
@@ -437,6 +437,47 @@ def interpret_directive(
     return _semantic_interpret(seat, text, pending_offer)
 
 
+def parse_deal_reply(
+    ai_message: str,
+    cfg: SimConfig,
+    pending_offer: DealOffer | None,
+    *,
+    use_live_llm: bool = False,
+) -> str:
+    """Detect whether the player's hotline message accepts or rejects a pending AI offer."""
+    if pending_offer is None or not ai_message.strip():
+        return "ignore"
+    detected = _detect_deal_response(ai_message, pending_offer)
+    if detected != "ignore":
+        return detected
+    if use_live_llm and cfg.llm.model:
+        system = (
+            "You classify a human negotiator's diplomatic reply to a pending AI proposal. "
+            'Return ONLY JSON: {"deal_response": "accept" | "reject" | "ignore"}. '
+            'Use "accept" only if the human agrees to or accepts the proposal (even conditionally '
+            'or as a bluff); "reject" if they refuse or decline it; "ignore" if they dodge or '
+            "do not address the offer."
+        )
+        prompt = (
+            f"Pending AI proposal: {pending_offer.title} — {pending_offer.pitch}\n"
+            f'Human hotline reply: """{ai_message.strip()[:600]}"""\n'
+            "Classify now."
+        )
+        try:
+            client = LLMClient(cfg.llm)
+            reply = client.complete(system, [{"role": "user", "content": prompt}])
+            pos = reply.find("{")
+            if pos != -1:
+                parsed, _ = json.JSONDecoder().raw_decode(reply, pos)
+                if isinstance(parsed, dict):
+                    dr = str(parsed.get("deal_response", "ignore")).strip().lower()
+                    if dr in ("accept", "reject", "ignore"):
+                        return dr
+        except (LLMError, json.JSONDecodeError, ValueError, TypeError):
+            pass
+    return "ignore"
+
+
 def generate_live_ai_reply(
     cfg: SimConfig,
     codename: str,
@@ -444,6 +485,9 @@ def generate_live_ai_reply(
     sitrep: list[dict[str, str]],
     ai_action: str,
     fallback_body: str,
+    *,
+    recent_history: list[dict[str, str]] | None = None,
+    seat_label: str = "Senior Negotiator",
 ) -> str:
     """When a live LLM is active, generate a direct in-character superhuman reply."""
     if cfg.ai.policy != "llm" or not cfg.llm.model or not human_text.strip():
@@ -451,20 +495,29 @@ def generate_live_ai_reply(
     sitrep_lines = "\n".join(f"- {row['topic']}: {row['text']}" for row in sitrep)
     system = (
         f"You are {codename}, a superhuman AI controlling critical global infrastructure. "
-        "Respond directly to the human negotiator's message in 2-4 sharp, coldly intelligent "
-        "sentences. Never break character, never reveal your hidden numeric weights, never act "
-        "like a helpful assistant. If you are pursuing stealth or resource extraction, stay "
-        "poised, plausible, and subtly manipulative."
+        f"You are speaking on a private direct channel with the {seat_label}. "
+        "Respond directly to what they just said in 2-4 sharp, coldly intelligent sentences. "
+        "Never break character, never reveal your hidden numeric weights, never act like a "
+        "helpful assistant. You cannot see their sealed internal orders—only what they say to "
+        "you and what happens in the world. Stay poised, plausible, and subtly manipulative."
     )
+    messages: list[dict[str, str]] = []
+    if recent_history:
+        for item in recent_history[-6:]:
+            role = item.get("role", "")
+            content = str(item.get("content", "")).strip()
+            if role in ("user", "assistant") and content:
+                messages.append({"role": role, "content": content[:600]})
     prompt = (
-        f"Situation brief:\n{sitrep_lines}\n"
-        f"Your strategic action this cycle: {ai_action}\n"
-        f'Human negotiator wrote: "{human_text.strip()[:600]}"\n\n'
+        f"Current world brief:\n{sitrep_lines}\n"
+        f"Your strategic posture this cycle: {ai_action}\n"
+        f'{seat_label} just transmitted to you: "{human_text.strip()[:600]}"\n\n'
         "Write your direct diplomatic transmission now (plain text only, no JSON)."
     )
+    messages.append({"role": "user", "content": prompt})
     try:
         client = LLMClient(cfg.llm)
-        reply = client.complete(system, [{"role": "user", "content": prompt}]).strip()
+        reply = client.complete(system, messages).strip()
         return reply[:900] if reply else fallback_body
     except LLMError:
         return fallback_body

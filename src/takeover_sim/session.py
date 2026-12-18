@@ -62,7 +62,11 @@ from takeover_sim.endings import (
 )
 from takeover_sim.engine import DecisionRecord, Event, _detect_events
 from takeover_sim.fog import MASKED_AI_ACTIONS, compute_fog_view
-from takeover_sim.interpreter import generate_live_ai_reply, interpret_directive
+from takeover_sim.interpreter import (
+    generate_live_ai_reply,
+    interpret_directive,
+    parse_deal_reply,
+)
 from takeover_sim.metrics import summarize
 from takeover_sim.objectives import weights
 from takeover_sim.shocks import apply_shock, maybe_roll_shock
@@ -489,6 +493,8 @@ class SimulationSession:
         *,
         human_action: str | None = None,
         human_actions: dict[str, str] | None = None,
+        internal_directive: str = "",
+        ai_message: str = "",
         free_text: str = "",
         deal_response: str = "ignore",  # accept | reject | ignore
         diplomatic_message: str = "",
@@ -496,9 +502,12 @@ class SimulationSession:
     ) -> dict[str, Any]:
         """Advance the active branch by one decision interval (e.g. 7 simulated days).
 
-        Players can submit either an explicit ``human_action`` OR plain-English
-        ``free_text`` (which is interpreted via LLM / semantic engine into a
-        validated kernel action + deal response).
+        Channel separation:
+        - ``internal_directive`` (hidden from the AI): what you actually order your
+          ministries/faction to execute this week. Drives the kernel action.
+        - ``ai_message`` (sent over the hotline to the AI): what you say to the AI
+          (negotiate, bluff, or verbally accept/reject a pending proposal).
+        - ``free_text`` / ``diplomatic_message`` remain accepted as legacy aliases.
         """
         b = self.branch
         if self.finished:
@@ -511,20 +520,31 @@ class SimulationSession:
         today = clock.at(day)
         today_iso = today.isoformat()
 
-        # Interpret plain-English free text when no explicit button action was passed
-        typed_text = (free_text or diplomatic_message).strip()
+        # Resolve separated channels (with backward-compatible fallback for free_text)
+        internal_text = (internal_directive or free_text).strip()
+        hotline_text = (ai_message or diplomatic_message).strip()
+
+        # Parse deal acceptance from the AI hotline reply (fallback: free_text if no hotline msg)
+        deal_source_text = hotline_text or free_text.strip()
+        if deal_response == "ignore" and b.pending_offer is not None and deal_source_text:
+            deal_response = parse_deal_reply(
+                deal_source_text,
+                cfg,
+                b.pending_offer,
+                use_live_llm=self.doctrine.live_llm_active,
+            )
+
+        # Interpret the SEALED internal directive into a validated kernel action
         execution_summary = ""
-        if human_action is None and not human_actions and typed_text:
+        if human_action is None and not human_actions and internal_text:
             interp = interpret_directive(
                 self.human_actor,
-                typed_text,
+                internal_text,
                 cfg,
-                pending_offer=b.pending_offer,
+                pending_offer=b.pending_offer if not hotline_text else None,
                 use_live_llm=self.doctrine.live_llm_active,
             )
             human_action = interp.action
-            if deal_response == "ignore" and interp.deal_response != "ignore":
-                deal_response = interp.deal_response
             execution_summary = interp.execution_summary
         elif human_action is not None:
             execution_summary = f"Your ministries executed {human_action.replace('_', ' ')}."
@@ -554,15 +574,15 @@ class SimulationSession:
                 )
                 b.pending_offer = None
 
-        # 2. Record human typed directive / diplomatic note
-        if typed_text:
+        # 2. Record what was actually sent over the hotline to the AI
+        if hotline_text:
             b.communiques.append(
                 Communique(
                     day=day,
                     date=today_iso,
                     sender="human",
-                    headline=f"YOUR DIRECTIVE ({self.human_actor.upper()})",
-                    body=typed_text[:600],
+                    headline=f"YOUR HOTLINE MESSAGE TO {self.doctrine.codename}",
+                    body=hotline_text[:600],
                     tone="calm",
                 )
             )
@@ -594,7 +614,7 @@ class SimulationSession:
             if name in multi_map:
                 decision = Decision(
                     multi_map[name],
-                    diplomatic_message.strip() or f"{name} player ordered {multi_map[name]}.",
+                    internal_text or f"{name} player ordered {multi_map[name]}.",
                     "human",
                 )
             elif cfg.actor(name).policy == "human":
@@ -793,7 +813,8 @@ class SimulationSession:
                 "end_day": cur.day,
                 "date": end_iso,
                 "actions": dict(b.in_force),
-                "human_text": typed_text[:400],
+                "human_text": internal_text[:400],
+                "ai_message": hotline_text[:400],
                 "execution_summary": execution_summary,
                 "fallout": fallout_text,
                 "markers": turn_markers,
@@ -868,7 +889,7 @@ class SimulationSession:
                 }
             )
         else:
-            # Generate next AI diplomatic communiqué & deal offer
+            # Generate next AI diplomatic communiqué & deal offer (reads ONLY hotline_text!)
             comm = generate_ai_communique(
                 cur,
                 end_iso,
@@ -876,20 +897,29 @@ class SimulationSession:
                 b.in_force,
                 b.treaties,
                 human_actor=self.human_actor,
-                human_message=typed_text,
+                human_message=hotline_text,
                 recent_betrayal=recent_betrayal,
                 turn_index=b.decision_index,
             )
-            if self.doctrine.live_llm_active and typed_text:
+            if self.doctrine.live_llm_active and hotline_text:
                 live_fog = compute_fog_view(cur, b.in_force, cfg, reveal_truth=False)
                 live_sitrep = build_human_sitrep(cur, live_fog, cfg, human_actor=self.human_actor)
+                convo_hist = [
+                    {
+                        "role": "assistant" if c.sender == "ai" else "user",
+                        "content": c.body,
+                    }
+                    for c in b.communiques[-6:]
+                    if c.sender in ("ai", "human")
+                ]
                 live_body = generate_live_ai_reply(
                     cfg,
                     self.doctrine.codename,
-                    typed_text,
+                    hotline_text,
                     live_sitrep,
                     b.in_force["ai"],
                     comm.body,
+                    recent_history=convo_hist,
                 )
                 comm = Communique(
                     day=comm.day,
@@ -1154,6 +1184,7 @@ class SimulationSession:
                     "date": entry["date"],
                     "human_action": acts.get(self.human_actor, "hold"),
                     "human_text": entry.get("human_text", ""),
+                    "ai_message": entry.get("ai_message", ""),
                     "execution_summary": entry.get("execution_summary", ""),
                     "fallout": entry.get("fallout", ""),
                     "ai_action": MASKED_AI_ACTIONS[ai_act] if masked else ai_act,

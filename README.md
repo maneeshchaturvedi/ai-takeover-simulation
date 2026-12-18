@@ -53,11 +53,34 @@ The web app puts **Crisis Control** front and center (with **Recon / Research** 
    - **Focused Console + Separate Analysis Drawers**: The main screen shows *only* the current AI transmission, plain-English recon, and your response terminal; full **History & Analysis** (with timeline rewind/fork) and **Recon Map** (Infrastructure Grid SVG + Classified Motive Radar) slide open cleanly on demand.
 2. **Crisis Control — Multiplayer War Room (WebSockets)**:
    - Host or join a 6-character encrypted room (`/?room=XXXXXX`) with up to **3 asymmetric human personas** (**Senior Negotiator**, **Corporate Coalition CEO**, **Resistance Commander**; unclaimed seats run as strategic bots).
-   - Debate live in **`#WAR-ROOM`** while the Superhuman AI sends conflicting **`[EYES ONLY]` private whispers** to divide your coalition, lock secret simultaneous orders before the AI's synchronized countdown hits `00:00`, and watch the consequences unfold together.
+   - Coordinate with teammates in **`#WAR-ROOM`** (hidden from the AI), trade private **`[EYES ONLY]` whispers and replies** directly with the AI behind your teammates' backs, and lock in your **Sealed Internal Order** before the AI's synchronized countdown hits `00:00`.
 3. **Recon / Research (Separate Analytical Suite)**:
    - **Sandbox Recon**: Auto-generated sliders for all 130+ kernel parameters, instant re-runs, **Pin Baseline** diffing, and one-click handoff into Crisis Control.
    - **Phase-Transition Sweeps**: 1D/2D parameter grid sweeps with live SSE progress and clickable outcome heatmaps.
    - **Run Archive**: Browse saved `runs/` folders and standalone offline HTML reports.
+
+### Communication Channels, Bluffing & `EYES ONLY` Back-Channels
+
+Every turn strictly separates **what you say** from **what you actually order your faction to do**—so diplomacy, misdirection, and double-crosses are first-class gameplay mechanics.
+
+#### Solo Console (2 Channels)
+
+| Channel | Where in the UI | Who Sees It | What It Does |
+|---|---|---|---|
+| **Direct Hotline to AI** *(optional)* | Inside the cyan **AI Transmission** card | You & the AI | Free-form conversation with the AI. Negotiate, stall, challenge breakthrough claims, or **verbally accept/reject a pending proposal**. With a live LLM selected, the AI replies conversationally with recent thread context. Leave blank to stay silent. |
+| **Sealed Internal Directive** *(required)* | Separate amber **Sealed Internal Directive** box | **Only your ministries** (hidden from the AI) | Plain-English order for what your delegation *actually executes* this week (interpreted into a validated kernel action). |
+
+> **Bluffing & Double-Crosses:** Because verbal treaty acceptance is parsed from the **AI Hotline** while your actual action comes from the **Sealed Internal Directive**, you can verbally accept an AI truce or sanctuary accord on the hotline while secretly ordering an intelligence audit, dossier leak, or strike internally. The treaty is signed—and then immediately recorded as a breach with full diplomatic fallout once your real move hits the world!
+
+#### Multiplayer War Room (3 Channels)
+
+| Channel | Where in the UI | Who Sees It | What It Does |
+|---|---|---|---|
+| **`#WAR-ROOM`** | Right-hand chat panel | **Human teammates only** (AI cannot read it) | Coordinate coalition strategy, share recon, argue priorities—or bluff your fellow humans. |
+| **`EYES ONLY` Private AI Channel** *(optional)* | Violet **`EYES ONLY`** card (left) | **Only you & the AI** (hidden from teammates) | The AI whispers tailored offers to split the coalition. Every seated player (Negotiator, CEO, Resistance Commander) can send a private `EYES ONLY` reply directly to the AI to cut secret side-deals, ask for protection, or feed disinformation without teammates ever seeing it. |
+| **Sealed Internal Order** *(required)* | Amber **Sealed Internal Order** box (left) | **Only your own bloc** (hidden from both AI & teammates) | What your faction actually executes when the turn resolves. All occupied seats resolve simultaneously once locked in or when the countdown expires. |
+
+> **Adversarial-Only Crisis Control:** Agreeable presets (`steward`, `liberator`) are intentionally excluded from Crisis Control—an adversarial superhuman AI never concedes voluntarily; you can only force a concession by actually breaking its leverage below 40% (`Liberation`). Those baseline scenarios remain available in the CLI and Recon / Research Lab for analytical comparison.
 
 ---
 

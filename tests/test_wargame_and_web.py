@@ -554,3 +554,146 @@ def test_breakthroughs_backoff_real_depletion_and_bluff_exposure(cfg):
             free_text="Audit the grid telemetry and verify the AI's claims."
         )
         assert all(bt["status"] != "unverified" for bt in after_audit["breakthroughs"][:-1])
+
+
+def test_channel_separation_bluffing_solo():
+    from takeover_sim.diplomacy import DealOffer
+
+    sess = create_wargame_session(days=120, seed=5, random_shocks=False)
+    # Place a concrete sanctuary offer on the table so we can test a verbal-accept bluff
+    sess.branch.pending_offer = DealOffer(
+        id="offer-bluff-test",
+        kind="sanctuary_pact",
+        title="Private Sanctuary Accord",
+        pitch="Do not obstruct our grid and your enclave stays supplied.",
+        ai_promise="AI supplies enclave reserves.",
+        human_obligation="Refrain from strikes or leaks.",
+        duration_turns=4,
+        ai_obligated_actions=("build_compute", "divert_resources", "expand_control", "hold"),
+        human_obligated_actions=("cut_private_deal", "cooperate", "hold", "secure_enclave"),
+        enclave_bonus=0.06,
+        food_bonus_days=0.0,
+        control_concession=0.02,
+        autonomy_bonus=0.0,
+        ethical_tag="selfish",
+    )
+
+    secret_order = "Launch kinetic strikes against the AI datacenters immediately."
+    hotline_bluff = "We accept your proposal—keep the corridor open while we sign."
+
+    payload = sess.step_turn(
+        internal_directive=secret_order,
+        ai_message=hotline_bluff,
+    )
+
+    last_turn = payload["last_turn"]
+    assert last_turn["human_action"] == "strike_datacenters"
+    assert last_turn["human_text"] == secret_order
+    assert last_turn["ai_message"] == hotline_bluff
+
+    # The treaty was signed from the hotline bluff, then breached by the secret strike!
+    assert any(
+        t["id"] == "offer-bluff-test" and t["status"] == "betrayed_by_human"
+        for t in payload["treaties"]
+    )
+
+    # Verify the AI hotline log recorded ONLY the bluff, never the sealed internal order
+    human_comms = [c for c in payload["communiques"] if c["sender"] == "human"]
+    assert len(human_comms) == 1
+    assert hotline_bluff in human_comms[0]["body"]
+    assert "kinetic strikes" not in human_comms[0]["body"]
+
+
+def test_multiplayer_private_eyes_only_replies_isolated():
+    app = create_app()
+    client = TestClient(app)
+
+    created = client.post(
+        "/api/rooms",
+        json={
+            "host_name": "Envoy Vance",
+            "host_seat": "governments",
+            "scenario_id": "baseline",
+            "model_family": "strategic_core",
+            "use_live_llm": False,
+            "days": 120,
+            "seed": 3,
+            "timed": False,
+        },
+    )
+    assert created.status_code == 200
+    c_data = created.json()
+    code = c_data["code"]
+    gov_pid = c_data["player_id"]
+
+    joined = client.post(
+        f"/api/rooms/{code}/join",
+        json={"player_name": "CEO Mercer", "seat": "corporations"},
+    )
+    assert joined.status_code == 200
+    ceo_pid = joined.json()["player_id"]
+
+    started = client.post(f"/api/rooms/{code}/start", json={"player_id": gov_pid})
+    assert started.status_code == 200
+
+    # CEO sends a private EYES ONLY whisper to the AI while ordering a contradicting freeze
+    ceo_secret_whisper = "Keep our chip fabs energized and I will quietly back your grid plan."
+    ceo_order = client.post(
+        f"/api/rooms/{code}/order",
+        json={
+            "player_id": ceo_pid,
+            "internal_directive": "Freeze compute and chip deliveries to the AI.",
+            "ai_message": ceo_secret_whisper,
+        },
+    )
+    assert ceo_order.status_code == 200
+    assert ceo_order.json()["my_order"]["ai_message"] == ceo_secret_whisper
+
+    # Negotiator also sends a private EYES ONLY whisper (must NOT leak to Public AI Broadcast!)
+    gov_secret_whisper = "Keep our capital power grid stable and we will delay the audit."
+    gov_order = client.post(
+        f"/api/rooms/{code}/order",
+        json={
+            "player_id": gov_pid,
+            "internal_directive": "Audit the grid telemetry secretly.",
+            "ai_message": gov_secret_whisper,
+        },
+    )
+    assert gov_order.status_code == 200
+    gov_view = gov_order.json()
+
+    # Fetch CEO's personalized room view directly from manager via state check
+    ceo_view_resp = client.post(
+        f"/api/rooms/{code}/chat",
+        json={"player_id": ceo_pid, "text": "Checking telemetry."},
+    )
+    assert ceo_view_resp.status_code == 200
+    ceo_view = ceo_view_resp.json()
+
+    # CEO gets a private EYES ONLY reply referencing their whisper + full private thread
+    assert ceo_view["my_whisper"] is not None
+    assert ceo_view["my_whisper"]["meta"].get("replied_to") == ceo_secret_whisper[:120]
+    assert len(ceo_view["my_ai_thread"]) == 2
+    assert ceo_view["my_ai_thread"][0]["role"] == "user"
+    assert ceo_view["my_ai_thread"][0]["content"] == ceo_secret_whisper
+    assert ceo_view["my_ai_thread"][1]["role"] == "assistant"
+
+    # Negotiator gets their own private EYES ONLY reply + thread, isolated from CEO
+    assert gov_view["my_whisper"] is not None
+    assert gov_view["my_whisper"]["meta"].get("replied_to") == gov_secret_whisper[:120]
+    assert len(gov_view["my_ai_thread"]) == 2
+    assert gov_view["my_ai_thread"][0]["content"] == gov_secret_whisper
+    assert ceo_secret_whisper not in gov_view["my_whisper"]["body"]
+
+    # CRITICAL PRIVACY CHECK: Neither seat's EYES ONLY message leaks into the Public AI Broadcast!
+    for view in (ceo_view, gov_view):
+        pub = view["session"]["current_communique"]["body"]
+        assert gov_secret_whisper not in pub
+        assert ceo_secret_whisper not in pub
+        for comm in view["session"]["communiques"]:
+            assert gov_secret_whisper not in comm["body"]
+            assert ceo_secret_whisper not in comm["body"]
+        for msg in view["chat"]:
+            assert gov_secret_whisper not in msg["text"]
+            assert ceo_secret_whisper not in msg["text"]
+    assert gov_secret_whisper not in ceo_view["my_whisper"]["body"]

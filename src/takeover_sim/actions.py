@@ -65,6 +65,18 @@ ACTIONS: dict[str, tuple[ActionSpec, ...]] = {
             "Run independent audits to pierce AI stealth, expose hidden actions "
             "and build leverage.",
         ),
+        ActionSpec(
+            "decentralize_authority",
+            "Transfer administrative control from central ministries to local communities.",
+        ),
+        ActionSpec(
+            "leak_classified_dossiers",
+            "Release classified government telemetry directly to the public.",
+        ),
+        ActionSpec(
+            "grant_compute_corridor",
+            "Concede a bounded energy and compute corridor to the AI in exchange for restraint.",
+        ),
     ),
     "corporations": (
         ActionSpec("hold", "Business as usual."),

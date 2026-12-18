@@ -127,9 +127,14 @@ class CreateSessionRequest(BaseModel):
 
 class StepSessionRequest(BaseModel):
     human_action: str | None = None
+    free_text: str = ""
     deal_response: str = "ignore"
     diplomatic_message: str = ""
     inject_shock_id: str | None = None
+
+
+class StanceRequest(BaseModel):
+    stance: str
 
 
 class ShockRequest(BaseModel):
@@ -186,7 +191,8 @@ class RoomStartRequest(BaseModel):
 
 class RoomOrderRequest(BaseModel):
     player_id: str
-    action: str
+    action: str = ""
+    free_text: str = ""
     deal_response: str = "ignore"
     note: str = ""
 
@@ -281,6 +287,17 @@ def create_app(root: Path | None = None) -> FastAPI:
             }
             for info in iter_params()
         ]
+        models = [m.to_dict() for m in MODEL_CATALOG]
+        # Auto-select the first live API model with a configured key, else offline strategic core
+        live_ready = next(
+            (
+                m["id"]
+                for m in models
+                if m["provider"] != "offline" and m["id"] != "ollama" and m["key_configured"]
+            ),
+            None,
+        )
+        default_model_family = live_ready or "strategic_core"
         return {
             "version": __version__,
             "params": params,
@@ -289,7 +306,9 @@ def create_app(root: Path | None = None) -> FastAPI:
             },
             "outcomes": [o.__dict__ for o in OUTCOMES],
             "shocks": shock_catalog_payload(),
-            "models": [m.to_dict() for m in MODEL_CATALOG],
+            "models": models,
+            "default_model_family": default_model_family,
+            "live_api_available": live_ready is not None,
             "seats": SEAT_META,
             "adversary_presets": AI_ADVERSARY_PRESETS,
             "mandate_presets": NEGOTIATOR_MANDATES,
@@ -519,11 +538,20 @@ def create_app(root: Path | None = None) -> FastAPI:
         try:
             return sess.step_turn(
                 human_action=req.human_action,
+                free_text=req.free_text,
                 deal_response=req.deal_response,
                 diplomatic_message=req.diplomatic_message,
                 inject_shock_id=req.inject_shock_id,
             )
         except (ConfigError, LLMError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post("/api/sessions/{sid}/stance")
+    def api_stance_session(sid: str, req: StanceRequest) -> dict[str, Any]:
+        sess = get_session(sid)
+        try:
+            return sess.set_stance(req.stance)
+        except (ConfigError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @api.post("/api/sessions/{sid}/shock")
@@ -703,6 +731,7 @@ def create_app(root: Path | None = None) -> FastAPI:
             room.lock_order(
                 req.player_id,
                 req.action,
+                free_text=req.free_text,
                 deal_response=req.deal_response,
                 note=req.note,
             )
@@ -751,7 +780,8 @@ def create_app(root: Path | None = None) -> FastAPI:
                     elif kind == "lock_order":
                         room.lock_order(
                             player_id,
-                            str(msg.get("action", "hold")),
+                            str(msg.get("action", "")),
+                            free_text=str(msg.get("free_text", "")),
                             deal_response=str(msg.get("deal_response", "ignore")),
                             note=str(msg.get("note", "")),
                         )

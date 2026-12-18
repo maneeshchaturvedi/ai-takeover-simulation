@@ -103,15 +103,22 @@ export const api = {
   stepSession: (
     sid: string,
     body: {
-      human_action: string | null;
-      deal_response: 'accept' | 'reject' | 'ignore';
-      diplomatic_message: string;
+      human_action?: string | null;
+      free_text?: string;
+      deal_response?: 'accept' | 'reject' | 'ignore';
+      diplomatic_message?: string;
       inject_shock_id?: string | null;
     },
   ) =>
     request<SessionPayload>(`/api/sessions/${sid}/step`, {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+
+  setStance: (sid: string, stance: string) =>
+    request<SessionPayload>(`/api/sessions/${sid}/stance`, {
+      method: 'POST',
+      body: JSON.stringify({ stance }),
     }),
 
   injectShock: (sid: string, shockId: string) =>
@@ -192,7 +199,13 @@ export const api = {
 
   lockRoomOrder: (
     code: string,
-    body: { player_id: string; action: string; deal_response: string; note: string },
+    body: {
+      player_id: string;
+      action?: string;
+      free_text?: string;
+      deal_response?: string;
+      note?: string;
+    },
   ) =>
     request<RoomView>(`/api/rooms/${encodeURIComponent(code)}/order`, {
       method: 'POST',

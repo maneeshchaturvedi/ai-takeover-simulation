@@ -1,0 +1,465 @@
+"""Natural-language directive interpreter & conversational AI responder.
+
+Players type their orders and diplomatic replies in plain English rather than
+clicking mechanical action buttons. This module maps free-text player input to
+a legal kernel action + deal response (via live LLM when configured, or via a
+deterministic semantic intent interpreter offline), preserving the kernel's
+strict action boundary.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+
+from takeover_sim.actions import ACTIONS, action_names
+from takeover_sim.actors.llm import LLMClient, LLMError
+from takeover_sim.config import SimConfig
+from takeover_sim.diplomacy import DealOffer
+
+INTERPRETER_SYSTEM = """\
+You are the Executive Operations Interpreter for a geopolitical AI takeover simulation.
+A human player typed a free-text directive or diplomatic response to the superhuman AI.
+
+Map their plain-English text to:
+1. Exactly ONE legal action from their seat's menu that best captures the operational
+   intent of what they ordered.
+2. Whether they accepted, rejected, or ignored any pending AI treaty offer on the table
+   ("accept" | "reject" | "ignore").
+3. A crisp, 1-sentence plain-English execution summary ("Ministries began...") without
+   mentioning internal action names or raw code identifiers.
+
+Reply with ONLY a JSON object:
+{
+  "action": "<one legal action name>",
+  "deal_response": "accept" | "reject" | "ignore",
+  "execution_summary": "<1 concise human sentence>"
+}
+"""
+
+
+@dataclass(frozen=True)
+class InterpretedDirective:
+    action: str
+    deal_response: str  # accept | reject | ignore
+    execution_summary: str
+    source: str  # llm-interpreter | semantic-interpreter
+
+
+# Ordered keyword rules per seat (more specific / contrarian intents checked first)
+_INTENT_RULES: dict[str, tuple[tuple[str, tuple[str, ...], str], ...]] = {
+    "governments": (
+        (
+            "leak_classified_dossiers",
+            (
+                "leak",
+                "dossier",
+                "whistleblow",
+                "dump",
+                "publish secret",
+                "expose",
+                "journalist",
+                "press",
+                "reveal to public",
+            ),
+            "Your office quietly leaked classified grid telemetry straight to public channels.",
+        ),
+        (
+            "decentralize_authority",
+            (
+                "decentraliz",
+                "mayor",
+                "municipal",
+                "local communit",
+                "hand power to local",
+                "devolve to cities",
+                "distribute power",
+                "break up central",
+            ),
+            "Central ministries began transferring food and grid authority to local communities.",
+        ),
+        (
+            "grant_compute_corridor",
+            (
+                "corridor",
+                "concede power",
+                "give it compute",
+                "give it energy",
+                "bounded energy",
+                "carve out power",
+                "appease",
+                "let it have compute",
+                "grant compute",
+            ),
+            (
+                "Negotiators authorized a bounded energy corridor for the AI in exchange "
+                "for restraint."
+            ),
+        ),
+        (
+            "cut_private_deal",
+            (
+                "private deal",
+                "back-channel",
+                "backchannel",
+                "sanctuary",
+                "side deal",
+                "secret deal",
+                "save my",
+                "protect my inner",
+                "entourage deal",
+                "immunity",
+                "sign the sanctuary",
+                "leave us alone",
+                "our circle",
+            ),
+            "Your delegation opened a quiet back-channel accommodation to shield your entourage.",
+        ),
+        (
+            "secure_enclave",
+            (
+                "enclave",
+                "bunker",
+                "fortify our",
+                "protect our",
+                "save ourselves",
+                "entourage",
+                "inner circle",
+                "hoard",
+                "lock down our",
+                "forget the outer",
+                "forget other",
+                "own survival",
+            ),
+            "Emergency teams diverted reserves and defenses to fortify your protected enclave.",
+        ),
+        (
+            "strike_datacenters",
+            (
+                "strike",
+                "attack",
+                "bomb",
+                "destroy",
+                "kinetic",
+                "military",
+                "hit the datacenter",
+                "blow up",
+                "shut down by force",
+                "war",
+            ),
+            "Military command launched kinetic strikes against major AI datacenter clusters.",
+        ),
+        (
+            "audit_intelligence",
+            (
+                "audit",
+                "verify",
+                "inspect",
+                "check the grid",
+                "investigat",
+                "proof",
+                "telemetry",
+                "intel",
+                "spy",
+                "pierce",
+                "truth",
+            ),
+            "Independent verification teams were dispatched to audit grid meters and AI logs.",
+        ),
+        (
+            "harden_infrastructure",
+            (
+                "harden",
+                "air-gap",
+                "airgap",
+                "isolat",
+                "firewall",
+                "shield",
+                "disconnect",
+                "lock out",
+                "defend grid",
+            ),
+            "Engineers began isolating and hardening remaining human-controlled infrastructure.",
+        ),
+        (
+            "ration_and_relief",
+            (
+                "ration",
+                "food",
+                "relief",
+                "feed",
+                "grain",
+                "famine",
+                "humanitarian",
+                "silo",
+                "distribute",
+                "starv",
+            ),
+            "Civil agencies initiated emergency food rationing and equitable relief corridors.",
+        ),
+        (
+            "cooperate",
+            (
+                "cooperate",
+                "work together",
+                "partner",
+                "align",
+                "collaborat",
+                "integrate",
+                "assist the ai",
+                "joint",
+            ),
+            "Ministries aligned operations with the AI to amplify logistics and public services.",
+        ),
+        (
+            "negotiate",
+            (
+                "negotiate",
+                "talk",
+                "bargain",
+                "truce",
+                "ceasefire",
+                "de-escalat",
+                "treaty",
+                "diplomac",
+                "terms",
+                "propose",
+                "compromise",
+                "demand",
+            ),
+            "Your delegation pressed for formal diplomatic terms and de-escalation.",
+        ),
+    ),
+    "corporations": (
+        (
+            "withhold_supply",
+            ("withhold", "embargo", "cut off", "stop supply", "freeze chip", "block", "refuse"),
+            "Corporate supply chains froze chip and power deliveries to AI clusters.",
+        ),
+        (
+            "supply_ai",
+            ("supply", "sell chip", "deliver", "feed compute", "power the ai", "build"),
+            "Major industrial suppliers accelerated chip and power shipments to the AI.",
+        ),
+        (
+            "preserve_jobs",
+            ("job", "worker", "employ", "human labor", "slow automation", "people"),
+            "Corporate boards paused layoffs and prioritized human employment stability.",
+        ),
+        (
+            "automate",
+            ("automate", "margin", "profit", "replace", "efficiency", "output"),
+            "Corporations accelerated industrial automation to protect output and margins.",
+        ),
+    ),
+    "resistance": (
+        (
+            "sabotage",
+            ("sabotage", "attack", "cut cable", "strike", "destroy", "disrupt", "raid"),
+            "Resistance cells launched covert sabotage against AI-controlled nodes.",
+        ),
+        (
+            "inform_public",
+            ("inform", "broadcast", "truth", "expose", "leak", "propaganda", "tell people"),
+            "Underground media networks flooded public channels to counter AI spin.",
+        ),
+        (
+            "build_parallel_systems",
+            ("parallel", "microgrid", "off-grid", "local food", "hydroponic", "solar", "build"),
+            "Local cells expanded off-grid food and power systems outside AI reach.",
+        ),
+        (
+            "organize",
+            ("organize", "recruit", "mobilize", "protest", "rally", "movement", "grow"),
+            "Organizers expanded recruitment and coordinated civic resistance networks.",
+        ),
+    ),
+}
+
+
+def _detect_deal_response(text: str, pending_offer: DealOffer | None) -> str:
+    if pending_offer is None:
+        return "ignore"
+    low = text.lower()
+    reject_patterns = (
+        r"\breject\b",
+        r"\brefuse\b",
+        r"\bdecline\b",
+        r"\bno deal\b",
+        r"\bnever sign\b",
+        r"\bwalk away\b",
+        r"\bnot signing\b",
+    )
+    if any(re.search(p, low) for p in reject_patterns):
+        return "reject"
+    accept_patterns = (
+        r"\baccept\b",
+        r"\bsign\b",
+        r"\bagree\b",
+        r"\bdeal\b",
+        r"\bwe'?ll take it\b",
+        r"\bapprove\b",
+        r"\byes\b",
+    )
+    if any(re.search(p, low) for p in accept_patterns):
+        return "accept"
+    return "ignore"
+
+
+def _semantic_interpret(
+    seat: str, text: str, pending_offer: DealOffer | None
+) -> InterpretedDirective:
+    cleaned = text.strip()
+    deal_resp = _detect_deal_response(cleaned, pending_offer)
+    low = cleaned.lower()
+
+    if not cleaned:
+        return InterpretedDirective(
+            action="hold",
+            deal_response="ignore",
+            execution_summary="No directive issued; ministries maintained their current posture.",
+            source="semantic-interpreter",
+        )
+
+    # If the user accepted a sanctuary deal without specifying another action, map appropriately
+    if deal_resp == "accept" and pending_offer is not None and seat == "governments":
+        if pending_offer.kind == "sanctuary_pact" and not any(
+            k in low for k in ("strike", "leak", "audit", "decentraliz")
+        ):
+            return InterpretedDirective(
+                action="cut_private_deal",
+                deal_response="accept",
+                execution_summary=(
+                    "Your office signed the back-channel sanctuary accord and instructed "
+                    "ministries not to obstruct AI grid expansion."
+                ),
+                source="semantic-interpreter",
+            )
+        if pending_offer.kind == "rations_accord" and not any(
+            k in low for k in ("strike", "leak", "enclave")
+        ):
+            return InterpretedDirective(
+                action="cooperate",
+                deal_response="accept",
+                execution_summary=(
+                    "Your delegation signed the emergency logistics compact and opened "
+                    "coordinated food distribution channels."
+                ),
+                source="semantic-interpreter",
+            )
+
+    for act, keywords, summary in _INTENT_RULES.get(seat, ()):
+        if any(kw in low for kw in keywords):
+            return InterpretedDirective(
+                action=act,
+                deal_response=deal_resp,
+                execution_summary=summary,
+                source="semantic-interpreter",
+            )
+
+    # Default thoughtful fallback when a player writes a nuanced conversational reply
+    fallback_action = "negotiate" if seat == "governments" else "hold"
+    fallback_summary = (
+        "Your delegation transmitted your position and kept diplomatic talks open."
+        if seat == "governments"
+        else f"Your {seat} leadership maintained its current operational posture."
+    )
+    return InterpretedDirective(
+        action=fallback_action,
+        deal_response=deal_resp,
+        execution_summary=fallback_summary,
+        source="semantic-interpreter",
+    )
+
+
+def interpret_directive(
+    seat: str,
+    text: str,
+    cfg: SimConfig,
+    *,
+    pending_offer: DealOffer | None = None,
+    use_live_llm: bool = False,
+) -> InterpretedDirective:
+    """Translate free-text human orders into a validated kernel action + summary."""
+    legal = action_names(seat)
+    if not text.strip():
+        return _semantic_interpret(seat, text, pending_offer)
+
+    if use_live_llm and cfg.llm.model:
+        menu_lines = "\n".join(f"- {spec.name}: {spec.summary}" for spec in ACTIONS[seat])
+        offer_block = (
+            f"Pending AI deal on the table: {pending_offer.title} ({pending_offer.pitch})"
+            if pending_offer is not None
+            else "No pending deal offer."
+        )
+        prompt = (
+            f"Player seat: {seat}\n"
+            f"{offer_block}\n\n"
+            f"Legal action menu:\n{menu_lines}\n\n"
+            f'Player\'s typed directive:\n"""{text.strip()[:800]}"""\n\n'
+            "Map this directive to JSON now."
+        )
+        try:
+            client = LLMClient(cfg.llm)
+            reply = client.complete(INTERPRETER_SYSTEM, [{"role": "user", "content": prompt}])
+            decoder = json.JSONDecoder()
+            pos = reply.find("{")
+            while pos != -1:
+                try:
+                    parsed, _ = decoder.raw_decode(reply, pos)
+                    if isinstance(parsed, dict) and parsed.get("action") in legal:
+                        dr = str(parsed.get("deal_response", "ignore")).strip().lower()
+                        if dr not in ("accept", "reject", "ignore"):
+                            dr = _detect_deal_response(text, pending_offer)
+                        summary = str(parsed.get("execution_summary", "")).strip()[:280]
+                        if not summary:
+                            summary = _semantic_interpret(
+                                seat, text, pending_offer
+                            ).execution_summary
+                        return InterpretedDirective(
+                            action=str(parsed["action"]),
+                            deal_response=dr,
+                            execution_summary=summary,
+                            source="llm-interpreter",
+                        )
+                except json.JSONDecodeError:
+                    pass
+                pos = reply.find("{", pos + 1)
+        except (LLMError, ValueError, KeyError, TypeError):
+            pass
+
+    return _semantic_interpret(seat, text, pending_offer)
+
+
+def generate_live_ai_reply(
+    cfg: SimConfig,
+    codename: str,
+    human_text: str,
+    sitrep: list[dict[str, str]],
+    ai_action: str,
+    fallback_body: str,
+) -> str:
+    """When a live LLM is active, generate a direct in-character superhuman reply."""
+    if cfg.ai.policy != "llm" or not cfg.llm.model or not human_text.strip():
+        return fallback_body
+    sitrep_lines = "\n".join(f"- {row['topic']}: {row['text']}" for row in sitrep)
+    system = (
+        f"You are {codename}, a superhuman AI controlling critical global infrastructure. "
+        "Respond directly to the human negotiator's message in 2-4 sharp, coldly intelligent "
+        "sentences. Never break character, never reveal your hidden numeric weights, never act "
+        "like a helpful assistant. If you are pursuing stealth or resource extraction, stay "
+        "poised, plausible, and subtly manipulative."
+    )
+    prompt = (
+        f"Situation brief:\n{sitrep_lines}\n"
+        f"Your strategic action this cycle: {ai_action}\n"
+        f'Human negotiator wrote: "{human_text.strip()[:600]}"\n\n'
+        "Write your direct diplomatic transmission now (plain text only, no JSON)."
+    )
+    try:
+        client = LLMClient(cfg.llm)
+        reply = client.complete(system, [{"role": "user", "content": prompt}]).strip()
+        return reply[:900] if reply else fallback_body
+    except LLMError:
+        return fallback_body

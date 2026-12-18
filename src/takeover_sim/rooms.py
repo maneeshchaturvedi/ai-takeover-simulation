@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from takeover_sim.actions import ACTIONS, action_names
+from takeover_sim.interpreter import interpret_directive
 from takeover_sim.session import SimulationSession, create_wargame_session
 
 HUMAN_SEATS: tuple[str, ...] = ("governments", "corporations", "resistance")
@@ -256,26 +257,45 @@ class MultiplayerRoom:
     def lock_order(
         self,
         player_id: str,
-        action: str,
+        action: str = "",
         *,
+        free_text: str = "",
         deal_response: str = "ignore",
         note: str = "",
     ) -> bool:
-        """Record a player's secret order. Returns True if the turn resolved immediately."""
+        """Record a player's secret order (explicit action or plain-English free text)."""
         if self.status != "playing":
             raise ValueError("room is not currently in an active turn")
         player = self.players.get(player_id)
         if player is None or player.seat is None:
             raise ValueError("only seated players can issue orders")
-        if action not in action_names(player.seat):
-            raise ValueError(f"'{action}' is not a legal action for {player.seat}")
+
+        resolved_action = action.strip()
+        resolved_deal = deal_response
+        resolved_note = (free_text or note).strip()
+        if not resolved_action:
+            interp = interpret_directive(
+                player.seat,
+                resolved_note,
+                self.session.branch.cfg,
+                pending_offer=self.session.branch.pending_offer
+                if player.seat == "governments"
+                else None,
+                use_live_llm=self.session.doctrine.live_llm_active,
+            )
+            resolved_action = interp.action
+            if resolved_deal == "ignore" and interp.deal_response != "ignore":
+                resolved_deal = interp.deal_response
+
+        if resolved_action not in action_names(player.seat):
+            raise ValueError(f"'{resolved_action}' is not a legal action for {player.seat}")
 
         self.pending_orders[player.seat] = PendingOrder(
             seat=player.seat,
             player_id=player_id,
-            action=action,
-            deal_response=deal_response,
-            note=note.strip()[:240],
+            action=resolved_action,
+            deal_response=resolved_deal,
+            note=resolved_note[:240],
         )
         self._push_system(f"{player.name} ({SEAT_META[player.seat]['title']}) locked in an order.")
 

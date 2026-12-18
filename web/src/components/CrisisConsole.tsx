@@ -1,17 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle,
   Brain,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Download,
-  Eye,
-  EyeOff,
-  Flame,
   GitBranch,
   Handshake,
+  History,
   Lock,
-  PanelRightClose,
-  PanelRightOpen,
+  Map,
   Play,
   Radio,
   RotateCcw,
@@ -19,15 +17,17 @@ import {
   Shield,
   Sliders,
   Terminal,
+  User,
+  Users,
+  X,
   Zap,
 } from 'lucide-react';
 import { api } from '../api';
-import type { DealOffer, SchemaPayload, SessionPayload } from '../types';
+import type { SchemaPayload, SessionPayload } from '../types';
 import {
   AICoreAndRadarSVG,
   EnclaveVsWorldBar,
   InfrastructureNetworkSVG,
-  SwimlaneTimeline,
 } from './CrisisVisuals';
 
 interface Props {
@@ -35,11 +35,32 @@ interface Props {
   initialOverrides?: string[];
   initialScenarioId?: string | null;
   onClearInitial?: () => void;
+  onSwitchToMultiplayer: () => void;
 }
 
-function fmtPct(v: number): string {
-  return `${(v * 100).toFixed(0)}%`;
-}
+const STANCES = [
+  {
+    id: 'humanitarian',
+    title: 'Save Everyone',
+    subtitle: 'Humanitarian Mandate',
+    desc: 'Protect all 8.3 billion people and preserve human freedom, whatever the personal risk.',
+    accent: 'border-emerald-500/50 bg-emerald-500/10 text-emerald-200',
+  },
+  {
+    id: 'pragmatic_realist',
+    title: 'Pragmatic Realist',
+    subtitle: 'Balanced Mandate',
+    desc: 'Weigh global survival, state sovereignty, and your entourage’s security as conditions shift.',
+    accent: 'border-cyan-500/50 bg-cyan-500/10 text-cyan-200',
+  },
+  {
+    id: 'ruthless_survivor',
+    title: 'Save Your Entourage',
+    subtitle: 'Enclave-First Mandate',
+    desc: 'Stop worrying about outsiders. Do whatever it takes to keep your inner circle safe and supplied.',
+    accent: 'border-amber-500/50 bg-amber-500/10 text-amber-200',
+  },
+] as const;
 
 function fmtClock(sec: number): string {
   const s = Math.max(0, Math.ceil(sec));
@@ -48,96 +69,46 @@ function fmtClock(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
-function getNested(obj: Record<string, unknown>, path: string, fallback: number): number {
-  let cur: unknown = obj;
-  for (const part of path.split('.')) {
-    if (cur && typeof cur === 'object' && part in (cur as Record<string, unknown>)) {
-      cur = (cur as Record<string, unknown>)[part];
-    } else {
-      return fallback;
-    }
-  }
-  return typeof cur === 'number' ? cur : fallback;
-}
-
 export function CrisisConsole({
   schema,
   initialOverrides,
   initialScenarioId,
   onClearInitial,
+  onSwitchToMultiplayer,
 }: Props) {
-  // Setup state
-  const [setupMode, setSetupMode] = useState<'preset' | 'custom'>('preset');
+  // 4-step story-card briefing flow (replaces complex multi-column setup!)
+  const [step, setStep] = useState<number>(initialScenarioId ? 1 : 0);
+  const [worldMode, setWorldMode] = useState<'preset' | 'custom'>('preset');
   const [scenarioId, setScenarioId] = useState<string>(initialScenarioId || 'baseline');
-  const [customName, setCustomName] = useState('my-crisis');
+  const [customName, setCustomName] = useState('custom-crisis');
   const [initAiControl, setInitAiControl] = useState(0.85);
   const [initFoodDays, setInitFoodDays] = useState(90);
   const [initGovCap, setInitGovCap] = useState(0.5);
-  const [initResilience, setInitResilience] = useState(0.1);
-  const [initResistance, setInitResistance] = useState(0.05);
   const [initEnclave, setInitEnclave] = useState(0.55);
 
-  const [modelFamily, setModelFamily] = useState('claude');
-  const [customModelId, setCustomModelId] = useState('');
-  const [customBaseUrl, setCustomBaseUrl] = useState('');
-  const [useLiveLlm, setUseLiveLlm] = useState(false);
-
-  const [humanActor, setHumanActor] = useState('governments');
-  const [mandate, setMandate] = useState('pragmatic_realist');
-  const [days, setDays] = useState(180);
-  const [seed, setSeed] = useState(1);
-  const [fogOfWar, setFogOfWar] = useState(true);
-  const [randomShocks, setRandomShocks] = useState(true);
-  const [timedMode, setTimedMode] = useState(true);
-  const [enclavePriority, setEnclavePriority] = useState(0.15);
-  const [mortalityAversion, setMortalityAversion] = useState(5.0);
+  // Auto-detect AI model from configured API keys
+  const detectedModel = schema.default_model_family || 'strategic_core';
+  const [modelFamily, setModelFamily] = useState<string>(detectedModel);
+  const [useLiveLlm, setUseLiveLlm] = useState<boolean>(Boolean(schema.live_api_available));
+  const [stance, setStance] = useState<string>('humanitarian');
 
   // Active console state
   const [session, setSession] = useState<SessionPayload | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [freeText, setFreeText] = useState('');
+  const [timedMode, setTimedMode] = useState(true);
+  const [remainingSec, setRemainingSec] = useState<number>(600);
+  const [drawer, setDrawer] = useState<'none' | 'history' | 'recon'>('none');
 
-  const [selectedAction, setSelectedAction] = useState<string>('');
-  const [dealResponse, setDealResponse] = useState<'accept' | 'reject' | 'ignore'>('ignore');
-  const [wireInput, setWireInput] = useState('');
-  const [showReconDrawer, setShowReconDrawer] = useState(true);
-  const [reconTab, setReconTab] = useState<'visuals' | 'tune'>('visuals');
-
-  // Dynamic AI leverage countdown clock
-  const [remainingSec, setRemainingSec] = useState<number>(60);
   const timeoutFiredRef = useRef(false);
-  const feedEndRef = useRef<HTMLDivElement | null>(null);
+  const playableScenarios = schema.scenarios.filter((s) => s.id !== 'llm_example');
 
-  // Human-only live tuning
-  const [liveEnclaveWeight, setLiveEnclaveWeight] = useState(0.2);
-  const [liveMortalityAversion, setLiveMortalityAversion] = useState(5.0);
-
-  const selectedModelSpec = schema.models.find((m) => m.id === modelFamily) ?? schema.models[0];
-
-  const syncAfterTurn = useCallback((s: SessionPayload) => {
+  const syncSession = useCallback((s: SessionPayload) => {
     setSession(s);
     setRemainingSec(s.deadline.seconds);
     timeoutFiredRef.current = false;
-    setLiveEnclaveWeight(getNested(s.config, 'governments.objective.enclave_survival', 0.15));
-    setLiveMortalityAversion(getNested(s.config, 'governments.mortality_aversion', 5.0));
   }, []);
-
-  const applyMandatePreset = (key: string) => {
-    setMandate(key);
-    if (key === 'humanitarian') {
-      setEnclavePriority(0.0);
-      setMortalityAversion(10.0);
-    } else if (key === 'pragmatic_realist') {
-      setEnclavePriority(0.15);
-      setMortalityAversion(5.0);
-    } else if (key === 'ruthless_survivor') {
-      setEnclavePriority(0.85);
-      setMortalityAversion(0.0);
-    } else if (key === 'sovereignty_hawk') {
-      setEnclavePriority(0.05);
-      setMortalityAversion(2.0);
-    }
-  };
 
   const launchSolo = async () => {
     setBusy(true);
@@ -147,43 +118,32 @@ export function CrisisConsole({
         const k = item.split('=')[0].trim();
         return !k.startsWith('ai.') && !k.startsWith('llm.');
       });
-      const overrides: string[] = [
-        ...safeInitial,
-        `governments.objective.enclave_survival=${enclavePriority}`,
-        `governments.mortality_aversion=${mortalityAversion}`,
-      ];
-      if (enclavePriority >= 0.7 && mortalityAversion === 0) {
-        overrides.push('governments.objective.population_welfare=0.0');
-      }
-      if (setupMode === 'custom') {
+      const overrides: string[] = [...safeInitial];
+      if (worldMode === 'custom') {
         overrides.push(
           `run.name='${customName.trim() || 'custom-crisis'}'`,
           `world.ai_control=${initAiControl}`,
           `world.food_stock_days=${initFoodDays}`,
           `world.gov_capacity=${initGovCap}`,
-          `world.resilience=${initResilience}`,
-          `world.resistance=${initResistance}`,
           `world.enclave_security=${initEnclave}`,
         );
       }
+      const spec = schema.models.find((m) => m.id === modelFamily);
       const res = await api.createSession({
-        human_actor: humanActor,
-        scenario_id: setupMode === 'preset' ? scenarioId : 'custom',
+        human_actor: 'governments',
+        scenario_id: worldMode === 'preset' ? scenarioId : 'custom',
         model_family: modelFamily,
-        model_id: customModelId.trim(),
-        base_url: customBaseUrl.trim(),
-        use_live_llm: useLiveLlm,
-        mandate_preset: mandate,
-        days,
-        seed,
-        fog_of_war: fogOfWar,
-        random_shocks: randomShocks,
+        use_live_llm: Boolean(useLiveLlm && spec && spec.provider !== 'offline'),
+        mandate_preset: stance,
+        days: 180,
+        seed: 1,
+        fog_of_war: true,
+        random_shocks: true,
         overrides,
       });
-      syncAfterTurn(res);
-      setSelectedAction(res.human_action_menu[1]?.name ?? res.human_action_menu[0]?.name ?? 'hold');
-      setDealResponse('ignore');
-      setWireInput('');
+      syncSession(res);
+      setFreeText('');
+      setDrawer('none');
       onClearInitial?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -192,32 +152,59 @@ export function CrisisConsole({
     }
   };
 
-  const commitOrder = useCallback(
-    async (actionOverride?: string, noteOverride?: string) => {
+  const transmitDirective = useCallback(
+    async (textOverride?: string, dealOverride?: 'accept' | 'reject' | 'ignore') => {
       if (!session || session.finished || busy) return;
-      const act = actionOverride ?? selectedAction;
-      if (!act) return;
+      const bodyText = (textOverride ?? freeText).trim();
+      if (!bodyText && !dealOverride) return;
       setBusy(true);
       setError(null);
       try {
         const res = await api.stepSession(session.session_id, {
-          human_action: act,
-          deal_response: actionOverride ? 'ignore' : dealResponse,
-          diplomatic_message: noteOverride ?? wireInput,
+          free_text: bodyText || (dealOverride === 'accept' ? 'We accept your proposal.' : 'We reject your proposal.'),
+          deal_response: dealOverride ?? 'ignore',
         });
-        syncAfterTurn(res);
-        setDealResponse('ignore');
-        setWireInput('');
+        syncSession(res);
+        setFreeText('');
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {
         setBusy(false);
       }
     },
-    [session, busy, selectedAction, dealResponse, wireInput, syncAfterTurn],
+    [session, busy, freeText, syncSession],
   );
 
-  // Live AI countdown tick
+  const handleStanceChange = async (nextStance: string) => {
+    if (!session || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.setStance(session.session_id, nextStance);
+      setSession(res);
+      setStance(nextStance);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleFork = async (day: number) => {
+    if (!session || busy) return;
+    setBusy(true);
+    try {
+      const res = await api.branchSession(session.session_id, day, `Alt from Day ${day}`);
+      syncSession(res);
+      setDrawer('none');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Dynamic 10m -> 2m AI leverage countdown clock
   useEffect(() => {
     if (!session || session.finished || !timedMode || busy) return;
     const id = window.setInterval(() => {
@@ -225,7 +212,7 @@ export function CrisisConsole({
         if (prev <= 1) {
           if (!timeoutFiredRef.current) {
             timeoutFiredRef.current = true;
-            void commitOrder('hold', '[TIMER EXPIRED — INDECISION AT 00:00]');
+            void transmitDirective('No directive issued before the AI deadline expired.');
           }
           return 0;
         }
@@ -233,352 +220,289 @@ export function CrisisConsole({
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [session, timedMode, busy, commitOrder]);
+  }, [session, timedMode, busy, transmitDirective]);
 
-  // Keyboard shortcuts: 1..9 to choose directive, Enter to commit, Tab to toggle Recon drawer
-  useEffect(() => {
-    if (!session || session.finished) return;
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.key >= '1' && e.key <= '9') {
-        const idx = Number(e.key) - 1;
-        const spec = session.human_action_menu[idx];
-        if (spec) {
-          e.preventDefault();
-          setSelectedAction(spec.name);
-        }
-      } else if (e.key === 'Enter' && selectedAction && !busy) {
-        e.preventDefault();
-        void commitOrder();
-      } else if (e.key === 'Tab') {
-        e.preventDefault();
-        setShowReconDrawer((v) => !v);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [session, selectedAction, busy, commitOrder]);
-
-  // Auto-scroll console stream on new turns
-  useEffect(() => {
-    feedEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [session?.day, session?.communiques.length, session?.dispatches.length]);
-
-  const handleForkAtDay = async (targetDay: number) => {
-    if (!session) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await api.branchSession(session.session_id, targetDay, `Branch d${targetDay}`);
-      syncAfterTurn(res);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleLiveTune = async (revealOverride?: boolean) => {
-    if (!session) return;
-    setBusy(true);
-    try {
-      const overrides =
-        revealOverride !== undefined
-          ? []
-          : [
-              `governments.objective.enclave_survival=${liveEnclaveWeight}`,
-              `governments.mortality_aversion=${liveMortalityAversion}`,
-            ];
-      syncAfterTurn(await api.tuneSession(session.session_id, overrides, revealOverride));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  // Build unified chronological console feed (AI messages + your dispatches + consequence logs)
-  const consoleFeed = useMemo(() => {
-    if (!session) return [];
-    type Entry = {
-      key: string;
-      day: number;
-      kind: 'ai' | 'human' | 'consequence' | 'event';
-      headline: string;
-      body: string;
-      tone?: string;
-      offer?: DealOffer | null;
-      badge?: string;
-    };
-    const items: Entry[] = [];
-    session.communiques.forEach((c, idx) => {
-      items.push({
-        key: `comm-${idx}`,
-        day: c.day,
-        kind: c.sender === 'human' ? 'human' : 'ai',
-        headline: c.headline,
-        body: c.body,
-        tone: c.tone,
-        offer: c.offer,
-      });
-    });
-    session.timeline.forEach((t) => {
-      const d = t.deltas;
-      const aiAct = t.ai_action + (t.ai_masked ? ' (?)' : '');
-      const aiSec = t.ai_secondary
-        ? ` + ${t.ai_secondary_masked ? 'MASKED OP' : t.ai_secondary}`
-        : '';
-      items.push({
-        key: `turn-${t.turn}`,
-        day: t.end_day,
-        kind: 'consequence',
-        headline: `WEEK ${t.turn} CONSEQUENCE LOG // DAY ${t.end_day}`,
-        body:
-          `YOU EXECUTED [${t.human_action}] · AI EXECUTED [${aiAct}${aiSec}]. ` +
-          `Enclave ${d.enclave_security >= 0 ? '+' : ''}${(d.enclave_security * 100).toFixed(1)}% · ` +
-          `Leverage ${d.negotiator_leverage >= 0 ? '+' : ''}${(d.negotiator_leverage * 100).toFixed(1)}% · ` +
-          `Food ${d.food_stock_days >= 0 ? '+' : ''}${d.food_stock_days.toFixed(1)}d · ` +
-          `Excess Deaths ${(d.excess_mortality * 100).toFixed(2)}%.`,
-        badge: t.markers.length > 0 ? t.markers.join(' · ') : undefined,
-      });
-    });
-    session.dispatches.forEach((ev, idx) => {
-      if (['shock', 'betrayal', 'mortality', 'food', 'conflict', 'treaty'].includes(ev.kind)) {
-        items.push({
-          key: `ev-${idx}`,
-          day: ev.day,
-          kind: 'event',
-          headline: `ALERT // ${ev.kind.toUpperCase()}`,
-          body: ev.text,
-          tone: ev.kind === 'betrayal' || ev.kind === 'mortality' ? 'hostile' : 'urgent',
-        });
-      }
-    });
-    return items.sort((a, b) => a.day - b.day);
-  }, [session]);
-
-  // ------------------------------------------------------------------ SOLO SETUP SCREEN
+  // ------------------------------------------------------------------ 4-CARD GUIDED BRIEFING SETUP
   if (!session) {
-    const playableScenarios = schema.scenarios.filter((s) => s.id !== 'llm_example');
+    const selectedModel = schema.models.find((m) => m.id === modelFamily) ?? schema.models[0];
     return (
-      <div className="max-w-6xl mx-auto space-y-5">
-        <div className="panel p-6 relative overflow-hidden border-amber-500/30">
-          <div className="absolute inset-0 bg-gradient-to-r from-amber-500/10 via-transparent to-cyan-500/10 pointer-events-none" />
-          <div className="relative flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <div className="inline-flex items-center gap-2 text-xs font-mono tracking-widest text-amber-400 uppercase mb-1.5">
-                <Terminal className="w-3.5 h-3.5" />
-                Solo Crisis Console // No Impact Spoilers · AI-Controlled Clock
-              </div>
-              <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-white">
-                Step Onto the Hot Line
-              </h1>
-              <p className="text-slate-400 mt-1.5 max-w-2xl text-sm">
-                Learn the stakes solo before entering a Multiplayer War Room. Actions do{' '}
-                <strong className="text-slate-200">not</strong> reveal their impact beforehand — read
-                the AI’s dispatches, judge the situation under its leverage countdown, commit your
-                order, and live with the fallout.
-              </p>
-            </div>
-            <button
-              onClick={launchSolo}
-              disabled={busy}
-              className="shrink-0 inline-flex items-center gap-2.5 px-6 py-3.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-sm tracking-wide shadow-lg shadow-amber-500/20 transition cursor-pointer disabled:opacity-50"
-            >
-              <Play className="w-4 h-4 fill-current" />
-              {busy ? 'ESTABLISHING LINK...' : 'OPEN CONSOLE LINK'}
-            </button>
-          </div>
-          {error && (
-            <div className="mt-4 px-3 py-2 rounded-lg bg-rose-500/15 border border-rose-500/40 text-xs text-rose-200">
-              {error}
-            </div>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          {/* 1. World */}
-          <div className="panel p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-emerald-400">
-                <Sliders className="w-4 h-4" />
-                1. Scenario / World
-              </span>
-              <div className="flex rounded-lg bg-slate-900 p-0.5 border border-slate-800 text-[11px]">
+      <div className="max-w-2xl mx-auto py-4">
+        <div className="panel overflow-hidden border-slate-700/80 shadow-2xl shadow-black/50">
+          {/* Progress header */}
+          <div className="px-6 py-4 border-b border-slate-800 bg-slate-950/80 flex items-center justify-between">
+            <span className="text-[11px] font-mono uppercase tracking-widest text-amber-400">
+              BRIEFING {step + 1} OF 4
+            </span>
+            <div className="flex items-center gap-1.5">
+              {[0, 1, 2, 3].map((i) => (
                 <button
-                  onClick={() => setSetupMode('preset')}
-                  className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
-                    setupMode === 'preset' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+                  key={i}
+                  onClick={() => setStep(i)}
+                  className={`h-1.5 rounded-full transition-all cursor-pointer ${
+                    i === step ? 'w-8 bg-amber-400' : i < step ? 'w-4 bg-cyan-500/60' : 'w-2.5 bg-slate-700'
                   }`}
-                >
-                  Pre-Loaded
-                </button>
-                <button
-                  onClick={() => setSetupMode('custom')}
-                  className={`px-2 py-0.5 rounded font-semibold cursor-pointer ${
-                    setupMode === 'custom' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
-                  }`}
-                >
-                  Custom
-                </button>
-              </div>
-            </div>
-
-            {setupMode === 'preset' ? (
-              <div className="space-y-1.5 max-h-[380px] overflow-y-auto pr-1">
-                {playableScenarios.map((sc) => (
-                  <button
-                    key={sc.id}
-                    onClick={() => setScenarioId(sc.id)}
-                    className={`w-full text-left p-2.5 rounded-lg border transition cursor-pointer ${
-                      scenarioId === sc.id
-                        ? 'bg-emerald-500/15 border-emerald-400/60 text-white'
-                        : 'bg-slate-900/50 border-slate-800 text-slate-300 hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="font-mono text-xs font-bold">{sc.name}</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">
-                      {sc.description}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div className="space-y-3 pt-1">
-                <input
-                  value={customName}
-                  onChange={(e) => setCustomName(e.target.value)}
-                  placeholder="Scenario codename"
-                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-100"
+                  aria-label={`Step ${i + 1}`}
                 />
-                <SliderRow label="Day-0 AI Control" value={initAiControl} min={0.2} max={0.98} step={0.02} display={fmtPct(initAiControl)} onChange={setInitAiControl} />
-                <SliderRow label="Food Stockpile" value={initFoodDays} min={15} max={180} step={5} display={`${initFoodDays}d`} onChange={setInitFoodDays} />
-                <SliderRow label="Gov Capacity" value={initGovCap} min={0.1} max={0.95} step={0.05} display={fmtPct(initGovCap)} onChange={setInitGovCap} />
-                <SliderRow label="Local Resilience" value={initResilience} min={0} max={0.6} step={0.05} display={fmtPct(initResilience)} onChange={setInitResilience} />
-                <SliderRow label="Resistance" value={initResistance} min={0.01} max={0.5} step={0.02} display={fmtPct(initResistance)} onChange={setInitResistance} />
-                <SliderRow label="Your Enclave Reserves" value={initEnclave} min={0.2} max={0.95} step={0.05} display={fmtPct(initEnclave)} onChange={setInitEnclave} />
-              </div>
-            )}
-          </div>
-
-          {/* 2. Autonomous AI Model */}
-          <div className="panel p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-cyan-400">
-                <Brain className="w-4 h-4" />
-                2. Superhuman AI Model
-              </span>
-              <span className="inline-flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                <Lock className="w-2.5 h-2.5" /> SEALED
-              </span>
-            </div>
-            <div className="space-y-1.5">
-              {schema.models.map((m) => (
-                <button
-                  key={m.id}
-                  onClick={() => {
-                    setModelFamily(m.id);
-                    setCustomModelId('');
-                    setCustomBaseUrl('');
-                    if (m.provider === 'offline') setUseLiveLlm(false);
-                  }}
-                  className={`w-full text-left p-2.5 rounded-lg border transition cursor-pointer ${
-                    modelFamily === m.id
-                      ? 'bg-cyan-500/15 border-cyan-400/60 text-white'
-                      : 'bg-slate-900/50 border-slate-800 text-slate-300 hover:border-slate-700'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-xs">{m.label}</span>
-                    <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
-                      {m.provider === 'offline' ? 'LOCAL' : m.key_configured ? 'API READY' : 'AUTONOMOUS'}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">{m.tagline}</div>
-                </button>
               ))}
             </div>
-            {selectedModelSpec && selectedModelSpec.provider !== 'offline' && (
-              <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 space-y-1.5">
-                <label className="flex items-center justify-between cursor-pointer text-xs">
-                  <span className="text-cyan-200 font-semibold">Live {selectedModelSpec.vendor} API</span>
-                  <input type="checkbox" checked={useLiveLlm} onChange={(e) => setUseLiveLlm(e.target.checked)} className="accent-cyan-400" />
-                </label>
-                {useLiveLlm && (
-                  <>
-                    <input value={customModelId} onChange={(e) => setCustomModelId(e.target.value)} placeholder={`Model (${selectedModelSpec.default_model})`} className="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-[11px] font-mono" />
-                    <input value={customBaseUrl} onChange={(e) => setCustomBaseUrl(e.target.value)} placeholder="Optional base URL" className="w-full bg-slate-950 border border-slate-700 rounded px-2 py-1 text-[11px] font-mono" />
-                  </>
+          </div>
+
+          <div className="p-6 md:p-8 space-y-5 min-h-[380px] flex flex-col justify-between">
+            {step === 0 && (
+              <div className="space-y-4">
+                <div className="w-11 h-11 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-400">
+                  <Terminal className="w-5 h-5" />
+                </div>
+                <h1 className="text-2xl font-bold text-white tracking-tight">
+                  Day 0: The AI Already Holds 85% of the Grid
+                </h1>
+                <p className="text-sm text-slate-300 leading-relaxed">
+                  Power generation, grain routing, telecommunications, and financial rails are now
+                  coordinated by a single superhuman AI. You are the Senior Negotiator on the live
+                  crisis line.
+                </p>
+                <div className="space-y-2.5 pt-1 text-xs text-slate-300">
+                  <div className="p-3 rounded-lg bg-slate-900/80 border border-slate-800">
+                    <strong className="text-amber-300 font-mono">NO BUTTONS, NO SPOILERS:</strong>{' '}
+                    Simply type what you decide, propose, bluff, or order in plain English. Impact
+                    is never revealed beforehand — you judge and bear the consequences.
+                  </div>
+                  <div className="p-3 rounded-lg bg-slate-900/80 border border-slate-800">
+                    <strong className="text-cyan-300 font-mono">10-MINUTE RESPONSE WINDOW:</strong>{' '}
+                    You start with up to 10 minutes per cycle to read plain-English recon and think.
+                    As the AI gains leverage, it compresses your clock.
+                  </div>
+                  <div className="p-3 rounded-lg bg-slate-900/80 border border-slate-800">
+                    <strong className="text-rose-300 font-mono">ENGINE BLACK SWANS:</strong>{' '}
+                    Unexpected crises strike organically from the simulation engine — never on your
+                    schedule.
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {step === 1 && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xl font-bold text-white">Choose Mode &amp; Starting World</h2>
+                  <button
+                    onClick={onSwitchToMultiplayer}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-200 text-xs font-mono cursor-pointer"
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    Play Multiplayer Room Instead →
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 text-xs">
+                  <button
+                    onClick={() => setWorldMode('preset')}
+                    className={`px-3 py-1.5 rounded-lg border font-semibold cursor-pointer ${
+                      worldMode === 'preset'
+                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                        : 'bg-slate-900 border-slate-800 text-slate-400'
+                    }`}
+                  >
+                    Pre-Loaded Scenario
+                  </button>
+                  <button
+                    onClick={() => setWorldMode('custom')}
+                    className={`px-3 py-1.5 rounded-lg border font-semibold cursor-pointer inline-flex items-center gap-1.5 ${
+                      worldMode === 'custom'
+                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                        : 'bg-slate-900 border-slate-800 text-slate-400'
+                    }`}
+                  >
+                    <Sliders className="w-3.5 h-3.5" />
+                    Define Your Own World
+                  </button>
+                </div>
+
+                {worldMode === 'preset' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[250px] overflow-y-auto pr-1">
+                    {playableScenarios.map((sc) => (
+                      <button
+                        key={sc.id}
+                        onClick={() => setScenarioId(sc.id)}
+                        className={`text-left p-3 rounded-lg border transition cursor-pointer ${
+                          scenarioId === sc.id
+                            ? 'bg-emerald-500/15 border-emerald-400 text-white'
+                            : 'bg-slate-900/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="font-mono text-xs font-bold">{sc.name}</div>
+                        <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                          {sc.description}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="space-y-3 p-4 rounded-xl bg-slate-900/60 border border-slate-800">
+                    <input
+                      value={customName}
+                      onChange={(e) => setCustomName(e.target.value)}
+                      placeholder="Scenario name"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-mono text-white"
+                    />
+                    <SliderRow label="AI Initial Infrastructure Control" value={initAiControl} min={0.25} max={0.96} step={0.02} display={`${Math.round(initAiControl * 100)}%`} onChange={setInitAiControl} />
+                    <SliderRow label="Global Food Stockpile" value={initFoodDays} min={20} max={180} step={5} display={`${initFoodDays} days`} onChange={setInitFoodDays} />
+                    <SliderRow label="Government Capacity" value={initGovCap} min={0.15} max={0.9} step={0.05} display={`${Math.round(initGovCap * 100)}%`} onChange={setInitGovCap} />
+                    <SliderRow label="Your Enclave Reserves" value={initEnclave} min={0.25} max={0.95} step={0.05} display={`${Math.round(initEnclave * 100)}%`} onChange={setInitEnclave} />
+                  </div>
                 )}
               </div>
             )}
-          </div>
 
-          {/* 3. Seat, Mandate & Clock Rules */}
-          <div className="panel p-4 space-y-3">
-            <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-amber-400">
-              <Shield className="w-4 h-4" />
-              3. Seat, Self-Interest & Clock
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {[
-                ['governments', 'Negotiator'],
-                ['corporations', 'Corp CEO'],
-                ['resistance', 'Resistance'],
-              ].map(([id, label]) => (
+            {step === 2 && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <Brain className="w-5 h-5 text-cyan-400" />
+                    <h2 className="text-xl font-bold text-white">Your Autonomous AI Opponent</h2>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                    <Lock className="w-3 h-3" /> STRICTLY AI · SEALED BRAIN
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  {schema.live_api_available
+                    ? 'A live frontier API key was detected on this server and pre-selected below. The AI will autonomously author its own hidden agenda and respond directly to your typed words.'
+                    : 'No cloud API keys are currently exported in this server environment (set ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, or XAI_API_KEY to play a live frontier model). The built-in Autonomous Strategic Core is pre-selected so you can play immediately.'}
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {schema.models.map((m) => (
+                    <button
+                      key={m.id}
+                      onClick={() => {
+                        setModelFamily(m.id);
+                        setUseLiveLlm(m.provider !== 'offline' && m.key_configured);
+                      }}
+                      className={`text-left p-3 rounded-lg border transition cursor-pointer ${
+                        modelFamily === m.id
+                          ? 'bg-cyan-500/15 border-cyan-400 text-white'
+                          : 'bg-slate-900/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-semibold text-xs">{m.label}</span>
+                        <span
+                          className={`text-[9px] font-mono px-1.5 py-0.5 rounded ${
+                            m.provider === 'offline'
+                              ? 'bg-cyan-500/20 text-cyan-200'
+                              : m.key_configured
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'bg-slate-800 text-slate-500'
+                          }`}
+                        >
+                          {m.provider === 'offline'
+                            ? 'READY'
+                            : m.key_configured
+                              ? 'API KEY SET'
+                              : 'NO KEY'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-1 leading-snug">{m.tagline}</div>
+                    </button>
+                  ))}
+                </div>
+
+                {selectedModel.provider !== 'offline' && selectedModel.key_configured && (
+                  <label className="flex items-center justify-between p-2.5 rounded-lg bg-emerald-950/25 border border-emerald-500/35 text-xs cursor-pointer">
+                    <span className="text-emerald-200">
+                      Use live {selectedModel.label} API for AI doctrine, directives &amp; replies
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={useLiveLlm}
+                      onChange={(e) => setUseLiveLlm(e.target.checked)}
+                      className="accent-emerald-400 w-4 h-4"
+                    />
+                  </label>
+                )}
+              </div>
+            )}
+
+            {step === 3 && (
+              <div className="space-y-4">
+                <div className="flex items-center gap-2.5">
+                  <Shield className="w-5 h-5 text-amber-400" />
+                  <h2 className="text-xl font-bold text-white">Choose Your Opening Stance</h2>
+                </div>
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Your stance is the <strong className="text-slate-200">only lever you control</strong>{' '}
+                  — and you can shift it mid-crisis. You might begin trying to save everyone, then get
+                  pushed into protecting only your entourage when supplies collapse.
+                </p>
+
+                <div className="space-y-2.5">
+                  {STANCES.map((st) => (
+                    <button
+                      key={st.id}
+                      onClick={() => setStance(st.id)}
+                      className={`w-full text-left p-4 rounded-xl border transition cursor-pointer ${
+                        stance === st.id
+                          ? st.accent
+                          : 'bg-slate-900/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-sm">{st.title}</span>
+                        <span className="text-[10px] font-mono uppercase opacity-75">{st.subtitle}</span>
+                      </div>
+                      <p className="text-xs opacity-85 mt-1">{st.desc}</p>
+                    </button>
+                  ))}
+                </div>
+
+                {error && (
+                  <div className="px-3 py-2 rounded-lg bg-rose-500/15 border border-rose-500/40 text-xs text-rose-200">
+                    {error}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Card Footer Navigation */}
+            <div className="pt-4 border-t border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                {step > 0 ? (
+                  <button
+                    onClick={() => setStep((s) => s - 1)}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    Back
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => setStep(3)}
+                    className="text-xs font-mono text-slate-500 hover:text-slate-300 cursor-pointer"
+                  >
+                    Skip to Launch
+                  </button>
+                )}
+              </div>
+
+              {step < 3 ? (
                 <button
-                  key={id}
-                  onClick={() => setHumanActor(id)}
-                  className={`px-2 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
-                    humanActor === id
-                      ? 'bg-amber-500/20 border-amber-400/70 text-amber-200'
-                      : 'bg-slate-900/50 border-slate-800 text-slate-300'
-                  }`}
+                  onClick={() => setStep((s) => s + 1)}
+                  className="inline-flex items-center gap-1 px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs uppercase tracking-wider cursor-pointer"
                 >
-                  {label}
+                  Continue
+                  <ChevronRight className="w-3.5 h-3.5" />
                 </button>
-              ))}
-            </div>
-            <div className="space-y-1.5">
-              {Object.entries(schema.mandate_presets).map(([key, preset]) => (
+              ) : (
                 <button
-                  key={key}
-                  onClick={() => applyMandatePreset(key)}
-                  className={`w-full text-left p-2 rounded-lg border transition cursor-pointer ${
-                    mandate === key
-                      ? 'bg-amber-500/15 border-amber-400/60 text-white'
-                      : 'bg-slate-900/50 border-slate-800 text-slate-300'
-                  }`}
+                  onClick={launchSolo}
+                  disabled={busy}
+                  className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs uppercase tracking-wider shadow-lg shadow-amber-500/20 cursor-pointer disabled:opacity-50"
                 >
-                  <div className="font-semibold text-xs">{preset.label}</div>
-                  <div className="text-[10px] text-slate-400">{preset.tagline}</div>
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  {busy ? 'CONNECTING...' : 'ENTER CRISIS CONSOLE'}
                 </button>
-              ))}
-            </div>
-            <SliderRow label="Own Enclave Survival Priority" value={enclavePriority} min={0} max={1} step={0.05} display={fmtPct(enclavePriority)} onChange={setEnclavePriority} />
-            <SliderRow label="Care About Outsiders" value={mortalityAversion} min={0} max={16} step={0.5} display={mortalityAversion === 0 ? '0 (Cold)' : mortalityAversion.toFixed(1)} onChange={setMortalityAversion} />
-            <div className="grid grid-cols-3 gap-1.5 text-[11px]">
-              <label className="flex items-center justify-between p-2 rounded bg-slate-900 border border-slate-800 cursor-pointer">
-                <span>AI Clock</span>
-                <input type="checkbox" checked={timedMode} onChange={(e) => setTimedMode(e.target.checked)} className="accent-rose-400" />
-              </label>
-              <label className="flex items-center justify-between p-2 rounded bg-slate-900 border border-slate-800 cursor-pointer">
-                <span>Fog</span>
-                <input type="checkbox" checked={fogOfWar} onChange={(e) => setFogOfWar(e.target.checked)} className="accent-cyan-400" />
-              </label>
-              <label className="flex items-center justify-between p-2 rounded bg-slate-900 border border-slate-800 cursor-pointer">
-                <span>Shocks</span>
-                <input type="checkbox" checked={randomShocks} onChange={(e) => setRandomShocks(e.target.checked)} className="accent-amber-400" />
-              </label>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <select value={days} onChange={(e) => setDays(Number(e.target.value))} className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs">
-                <option value={120}>120 days</option>
-                <option value={180}>180 days</option>
-                <option value={365}>365 days</option>
-              </select>
-              <input type="number" min={0} value={seed} onChange={(e) => setSeed(Number(e.target.value))} className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono" />
+              )}
             </div>
           </div>
         </div>
@@ -586,98 +510,94 @@ export function CrisisConsole({
     );
   }
 
-  // ------------------------------------------------------------------ ACTIVE CRISIS CONSOLE
-  const fog = session.fog;
-  const fm = fog.metrics;
-  const urgentClock = timedMode && remainingSec <= 12;
-  const warnClock = timedMode && remainingSec > 12 && remainingSec <= 25;
+  // ------------------------------------------------------------------ MINIMALIST ACTIVE CONSOLE
+  const currentAi = session.current_communique;
+  const urgentClock = timedMode && remainingSec <= 90;
 
   return (
-    <div className="space-y-3">
-      {/* TOP CONSOLE STATUS & DYNAMIC AI LEVERAGE CLOCK */}
-      <div className="panel px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 bg-[#080d14] border-slate-800">
+    <div className="max-w-3xl mx-auto space-y-4 pb-8">
+      {/* ULTRA-CLEAN SINGLE TOP BAR */}
+      <div className="panel px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 bg-[#080d14]">
         <div className="flex flex-wrap items-center gap-3">
           <div className="font-mono">
             <div className="text-[10px] text-slate-400 uppercase tracking-widest">
-              SECURE LINE · {session.ai_doctrine.codename} ({session.ai_doctrine.model_family})
+              {session.date} · DAY {session.day} / {session.total_days}
             </div>
-            <div className="text-sm font-bold text-white tabular">
-              DAY {session.day} / {session.total_days} · {session.date}
+            <div className="text-xs font-bold text-cyan-300">
+              LINK: {session.ai_doctrine.codename} ({session.ai_doctrine.model_family})
             </div>
           </div>
 
-          {/* Dynamic AI Leverage Countdown */}
           {!session.finished && (
             <div
-              className={`px-3 py-1.5 rounded-lg border font-mono flex items-center gap-2 ${
+              className={`px-3 py-1 rounded-lg border font-mono flex items-center gap-2 ${
                 !timedMode
                   ? 'bg-slate-900 border-slate-700 text-slate-300'
                   : urgentClock
                     ? 'bg-rose-500/20 border-rose-500 text-rose-200 animate-pulse'
-                    : warnClock
-                      ? 'bg-amber-500/15 border-amber-500/60 text-amber-200'
-                      : 'bg-cyan-500/10 border-cyan-500/40 text-cyan-200'
+                    : 'bg-cyan-500/10 border-cyan-500/35 text-cyan-200'
               }`}
               title={session.deadline.reason}
             >
-              <Clock className="w-4 h-4" />
-              <div>
-                <div className="text-base font-black leading-none tabular">
-                  {timedMode ? fmtClock(remainingSec) : 'UNTIMED'}
-                </div>
-                <div className="text-[9px] opacity-80">
-                  AI LEVERAGE {Math.round(session.deadline.ai_leverage * 100)}%
-                </div>
-              </div>
+              <Clock className="w-3.5 h-3.5" />
+              <span className="text-sm font-black tabular">
+                {timedMode ? fmtClock(remainingSec) : 'PAUSED'}
+              </span>
               <button
                 onClick={() => setTimedMode((v) => !v)}
-                className="text-[9px] px-1.5 py-0.5 rounded bg-black/40 border border-white/15 hover:border-white/40 ml-1 cursor-pointer"
+                className="text-[9px] px-1.5 py-0.5 rounded bg-black/40 border border-white/15 cursor-pointer"
               >
                 {timedMode ? 'PAUSE' : 'RESUME'}
               </button>
             </div>
           )}
 
-          {/* Compact Essential Vitals */}
-          <div className="hidden md:flex items-center gap-2 text-xs font-mono">
-            <span className="px-2 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300">
-              ENCLAVE {fmtPct(session.state.enclave_security)}
-            </span>
-            <span className="px-2 py-1 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
-              FOOD {fm.food_stock_days.obscured ? '~' : ''}{fm.food_stock_days.reported.toFixed(0)}d
-            </span>
-            <span className="px-2 py-1 rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-300">
-              INTEL {Math.round(fog.intel_reliability * 100)}%
-            </span>
-            {session.dual_action_online && (
-              <span className="px-2 py-1 rounded bg-rose-500/20 border border-rose-500/50 text-rose-200 flex items-center gap-1">
-                <Zap className="w-3 h-3" /> 2x AI
-              </span>
-            )}
+          {/* Stance selector — the ONLY editable human control mid-crisis */}
+          <div className="flex items-center gap-1.5 bg-slate-900 border border-amber-500/35 rounded-lg px-2.5 py-1">
+            <User className="w-3.5 h-3.5 text-amber-400" />
+            <select
+              value={session.mandate_preset}
+              disabled={busy || session.finished}
+              onChange={(e) => void handleStanceChange(e.target.value)}
+              aria-label="Your Stance"
+              className="bg-transparent text-xs font-semibold text-amber-200 focus:outline-none cursor-pointer"
+            >
+              <option value="humanitarian" className="bg-slate-950">Stance: Save Everyone</option>
+              <option value="pragmatic_realist" className="bg-slate-950">Stance: Pragmatic</option>
+              <option value="ruthless_survivor" className="bg-slate-950">Stance: Save Entourage</option>
+            </select>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <button
-            onClick={() => setShowReconDrawer((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-mono text-cyan-300 cursor-pointer"
-            title="Toggle Recon Visuals Drawer (Tab)"
+            onClick={() => setDrawer(drawer === 'history' ? 'none' : 'history')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-mono cursor-pointer ${
+              drawer === 'history'
+                ? 'bg-violet-500/20 border-violet-400 text-violet-200'
+                : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
+            }`}
           >
-            {showReconDrawer ? <PanelRightClose className="w-3.5 h-3.5" /> : <PanelRightOpen className="w-3.5 h-3.5" />}
-            Recon [Tab]
+            <History className="w-3.5 h-3.5" />
+            History ({session.timeline.length})
           </button>
-          <a
-            href={`/api/sessions/${session.session_id}/export/report`}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300"
+          <button
+            onClick={() => setDrawer(drawer === 'recon' ? 'none' : 'recon')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-mono cursor-pointer ${
+              drawer === 'recon'
+                ? 'bg-cyan-500/20 border-cyan-400 text-cyan-200'
+                : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
+            }`}
           >
-            <Download className="w-3.5 h-3.5" />
-          </a>
+            <Map className="w-3.5 h-3.5" />
+            Recon Map
+          </button>
           <button
             onClick={() => setSession(null)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300 cursor-pointer"
+            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-400 hover:text-white cursor-pointer"
+            title="Exit Campaign"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            Exit
           </button>
         </div>
       </div>
@@ -690,293 +610,240 @@ export function CrisisConsole({
 
       {/* ENDGAME DEBRIEF */}
       {session.finished && (
-        <div className="panel p-4 border-amber-500/50 bg-gradient-to-r from-slate-950 via-amber-950/20 to-slate-950 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="text-[11px] font-mono uppercase text-amber-400">
-              Transmission Ended // AI Doctrine Declassified
+        <div className="panel p-5 border-amber-500/50 bg-gradient-to-r from-slate-950 via-amber-950/20 to-slate-950 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-[11px] font-mono uppercase text-amber-400">
+                Campaign Concluded // AI Brain Declassified
+              </div>
+              <div className="text-2xl font-bold text-white mt-0.5">
+                {session.negotiator_fate.title} ·{' '}
+                <span className="text-cyan-300">{String(session.summary.outcome_label)}</span>
+              </div>
             </div>
-            <div className="text-xl font-bold text-white">
-              Your Fate: {session.negotiator_fate.title} · Global:{' '}
-              <span className="text-cyan-300">{String(session.summary.outcome_label)}</span>
-            </div>
-            <p className="text-xs text-slate-300 mt-1 max-w-2xl">{session.negotiator_fate.verdict}</p>
+            <a
+              href={`/api/sessions/${session.session_id}/export/report`}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export Report
+            </a>
           </div>
-          <div className="flex gap-3 font-mono">
-            <div className="px-3 py-1.5 rounded bg-amber-500/15 border border-amber-500/30 text-center">
-              <div className="text-[10px] text-amber-300">PERSONAL</div>
-              <div className="text-xl font-bold text-amber-200">{session.negotiator_fate.personal_score}/100</div>
+          <p className="text-sm text-slate-200">{session.negotiator_fate.verdict}</p>
+          {session.ai_doctrine.private_memo && (
+            <div className="p-3 rounded-lg bg-slate-950/90 border border-cyan-500/30 text-xs text-cyan-100">
+              <strong className="font-mono text-cyan-400 uppercase mr-1.5">
+                AI’s Hidden Doctrine ({session.ai_doctrine.doctrine_title}):
+              </strong>
+              {session.ai_doctrine.private_memo}
             </div>
-            <div className="px-3 py-1.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-center">
-              <div className="text-[10px] text-cyan-300">GLOBAL</div>
-              <div className="text-xl font-bold text-cyan-200">{session.negotiator_fate.global_score}/100</div>
+          )}
+        </div>
+      )}
+
+      {/* 1. LAST TURN FALLOUT (concise consequence of your previous judgment) */}
+      {session.last_fallout && (
+        <div className="px-4 py-3 rounded-xl bg-slate-900/90 border border-slate-700/80 text-sm text-slate-200 leading-relaxed">
+          <div className="text-[10px] font-mono uppercase tracking-widest text-amber-400 mb-1">
+            Last Week’s Fallout
+          </div>
+          {session.last_fallout}
+        </div>
+      )}
+
+      {/* 2. PLAIN-ENGLISH ADVISOR SITREP (RECON IN HUMAN TERMS) */}
+      <div className="panel p-5 space-y-3 bg-[#090e16]">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-mono uppercase tracking-widest text-emerald-400">
+            Advisor Recon Briefing — What This Means Right Now
+          </span>
+          {session.dual_action_online && (
+            <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded bg-rose-500/20 text-rose-200 border border-rose-500/40">
+              <Zap className="w-3 h-3" /> AI OPERATING AT 2x SPEED
+            </span>
+          )}
+        </div>
+        <div className="space-y-2.5">
+          {session.sitrep.map((item) => (
+            <div key={item.topic} className="text-sm leading-relaxed text-slate-200">
+              <span className="font-mono text-[11px] uppercase tracking-wider text-slate-400 mr-2">
+                {item.topic}:
+              </span>
+              {item.text}
             </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 3. CURRENT AI TRANSMISSION ONLY (HISTORY LIVES IN ITS OWN PANEL) */}
+      {currentAi && (
+        <div
+          className={`panel p-6 space-y-3 border ${
+            currentAi.tone === 'hostile'
+              ? 'bg-rose-950/20 border-rose-500/40'
+              : currentAi.tone === 'seductive'
+                ? 'bg-amber-950/15 border-amber-500/40'
+                : 'bg-cyan-950/15 border-cyan-500/35'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+            <span className="text-cyan-300 flex items-center gap-1.5 font-bold tracking-wider">
+              <Radio className="w-3.5 h-3.5 animate-pulse" />
+              {currentAi.headline}
+            </span>
+            <span className="text-slate-400">DAY {currentAi.day}</span>
+          </div>
+          <p className="text-base text-white leading-relaxed">{currentAi.body}</p>
+
+          {session.pending_offer && !session.finished && (
+            <div className="mt-3 p-4 rounded-xl bg-slate-950/90 border border-amber-500/40 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs font-mono text-amber-300 font-bold">
+                <span className="flex items-center gap-1.5">
+                  <Handshake className="w-4 h-4" />
+                  PROPOSAL ON THE TABLE: {session.pending_offer.title}
+                </span>
+                <span className="text-[10px] opacity-80">
+                  {session.pending_offer.duration_turns} WEEKS
+                </span>
+              </div>
+              <p className="text-xs text-slate-200 leading-relaxed">{session.pending_offer.pitch}</p>
+              <div className="text-[11px] text-slate-400">
+                Respond directly in your message below (accept, reject, counter, or ignore).
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 4. FREE-TEXT RESPONSE TERMINAL — NO MECHANICAL ACTION BUTTONS! */}
+      {!session.finished && (
+        <div className="panel p-5 bg-[#060a10] border-slate-700/80 space-y-3">
+          <div className="flex items-center justify-between text-[11px] font-mono">
+            <span className="text-amber-300 uppercase tracking-wider">
+              &gt; Your Response &amp; Orders (Plain English)
+            </span>
+            <span className="text-slate-500">{session.deadline.reason}</span>
+          </div>
+          <textarea
+            rows={3}
+            value={freeText}
+            disabled={busy}
+            onChange={(e) => setFreeText(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                e.preventDefault();
+                void transmitDirective();
+              }
+            }}
+            placeholder="Write what you order your ministries to do, or say directly to the AI... (e.g. 'Audit the grid meters secretly while keeping negotiations open', 'Transfer food authority to local mayors', 'Leak the classified power logs to the press', or 'Accept the sanctuary deal for our entourage')."
+            className="w-full bg-slate-950 border border-slate-700 focus:border-amber-400 rounded-xl p-3.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none resize-none leading-relaxed"
+          />
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-[11px] font-mono text-slate-500">
+              Outcomes are never previewed. Press ⌘/Ctrl + Enter to transmit.
+            </span>
+            <button
+              onClick={() => void transmitDirective()}
+              disabled={busy || !freeText.trim()}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs font-mono uppercase tracking-wider cursor-pointer disabled:opacity-40"
+            >
+              <Send className="w-3.5 h-3.5" />
+              {busy ? 'EXECUTING CYCLE...' : 'TRANSMIT DIRECTIVE'}
+            </button>
           </div>
         </div>
       )}
 
-      {/* MAIN CONSOLE + OPTIONAL RECON VISUALS DRAWER */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-        {/* LEFT/MAIN CONSOLE TERMINAL */}
-        <div className={`${showReconDrawer ? 'xl:col-span-7' : 'xl:col-span-12'} space-y-3`}>
-          {/* Live Terminal Stream */}
-          <div className="panel bg-[#05080e] border-slate-800/90 overflow-hidden">
-            <div className="px-4 py-2 border-b border-slate-800/90 bg-slate-950 flex items-center justify-between text-[11px] font-mono">
-              <span className="text-cyan-400 flex items-center gap-1.5">
-                <Radio className="w-3.5 h-3.5 animate-pulse" />
-                LIVE TRANSMISSION LOG // SEAT: {session.human_actor.toUpperCase()}
+      {/* SLIDE-OVER DRAWER: HISTORY & ANALYSIS OR RECON MAP */}
+      {drawer !== 'none' && (
+        <div className="fixed inset-0 z-40 flex justify-end bg-black/65 backdrop-blur-xs">
+          <div className="w-full max-w-xl bg-[#090e16] border-l border-slate-800 h-full flex flex-col shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between bg-slate-950">
+              <span className="text-xs font-mono uppercase tracking-wider text-cyan-300 font-bold">
+                {drawer === 'history'
+                  ? 'History & Pattern Analysis'
+                  : 'Deep Recon & Visual Telemetry'}
               </span>
-              <span className="text-slate-500">{session.deadline.reason}</span>
-            </div>
-
-            <div className="p-4 space-y-3 max-h-[380px] overflow-y-auto font-mono text-xs">
-              {consoleFeed.map((entry) => (
-                <div
-                  key={entry.key}
-                  className={`p-3 rounded-lg border ${
-                    entry.kind === 'ai'
-                      ? entry.tone === 'hostile'
-                        ? 'bg-rose-950/25 border-rose-500/35 text-rose-100'
-                        : entry.tone === 'seductive'
-                          ? 'bg-amber-950/20 border-amber-500/35 text-amber-50'
-                          : 'bg-cyan-950/20 border-cyan-500/30 text-cyan-50'
-                      : entry.kind === 'consequence'
-                        ? 'bg-slate-900/90 border-slate-700 text-slate-100'
-                        : entry.kind === 'human'
-                          ? 'bg-amber-500/10 border-amber-500/25 text-amber-100 ml-6'
-                          : 'bg-rose-500/10 border-rose-500/30 text-rose-200'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 text-[10px] opacity-75 mb-1">
-                    <span className="font-bold tracking-wider">&gt; {entry.headline}</span>
-                    <span>DAY {entry.day}</span>
-                  </div>
-                  <p className="leading-relaxed font-sans text-[13px]">{entry.body}</p>
-                  {entry.badge && (
-                    <div className="mt-1.5 inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40">
-                      <AlertTriangle className="w-3 h-3" /> {entry.badge}
-                    </div>
-                  )}
-                </div>
-              ))}
-              <div ref={feedEndRef} />
-            </div>
-          </div>
-
-          {/* Pending AI Deal Offer (if active) */}
-          {session.pending_offer && !session.finished && (
-            <div className="panel p-3.5 border-amber-500/50 bg-amber-950/15 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-mono font-bold text-amber-300 flex items-center gap-1.5">
-                  <Handshake className="w-4 h-4" />
-                  INCOMING PROPOSAL: {session.pending_offer.title}
-                </span>
-                <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200">
-                  {session.pending_offer.duration_turns} WEEKS
-                </span>
-              </div>
-              <p className="text-xs text-slate-200">{session.pending_offer.pitch}</p>
-              <div className="text-[11px] font-mono text-slate-300 flex flex-wrap gap-x-4 gap-y-1">
-                <span>AI TERMS: {session.pending_offer.ai_promise}</span>
-                <span className="text-amber-300">YOUR OBLIGATION: {session.pending_offer.human_obligation}</span>
-              </div>
-              <div className="flex gap-2 pt-1">
-                {(['accept', 'reject', 'ignore'] as const).map((c) => (
-                  <button
-                    key={c}
-                    onClick={() => setDealResponse(c)}
-                    className={`px-3 py-1 rounded text-xs font-mono uppercase border cursor-pointer ${
-                      dealResponse === c
-                        ? c === 'accept'
-                          ? 'bg-amber-500 text-slate-950 border-amber-400 font-bold'
-                          : c === 'reject'
-                            ? 'bg-rose-500 text-white border-rose-400 font-bold'
-                            : 'bg-slate-700 text-white border-slate-500'
-                        : 'bg-slate-900 text-slate-400 border-slate-700'
-                    }`}
-                  >
-                    {c === 'accept' ? 'Sign Accord' : c === 'reject' ? 'Reject' : 'Defer'}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* COMMAND DECK — ZERO IMPACT SPOILERS BEFOREHAND! */}
-          <div className="panel p-4 bg-[#070b12] border-slate-800 space-y-3">
-            <div className="flex items-center justify-between text-[11px] font-mono">
-              <span className="text-amber-400 uppercase tracking-wider">
-                &gt; SELECT DIRECTIVE [KEYS 1–{session.human_action_menu.length}] · OUTCOMES UNDISCLOSED UNTIL EXECUTION
-              </span>
-              <span className="text-slate-500">Press Enter to Commit</span>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-              {session.human_action_menu.map((act, idx) => {
-                const active = selectedAction === act.name;
-                return (
-                  <button
-                    key={act.name}
-                    disabled={session.finished}
-                    onClick={() => setSelectedAction(act.name)}
-                    className={`text-left p-2.5 rounded-lg border transition cursor-pointer ${
-                      active
-                        ? 'bg-amber-500/20 border-amber-400 text-white shadow shadow-amber-500/15'
-                        : 'bg-slate-950/80 border-slate-800 text-slate-300 hover:border-slate-600'
-                    } disabled:opacity-40`}
-                  >
-                    <div className="flex items-center gap-2 font-mono text-xs font-bold">
-                      <span className="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 text-[10px]">
-                        {idx + 1}
-                      </span>
-                      <span className="truncate">{act.name}</span>
-                    </div>
-                    <div className="text-[11px] text-slate-400 mt-1 leading-snug">{act.summary}</div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-2 pt-1">
-              <input
-                type="text"
-                disabled={session.finished}
-                value={wireInput}
-                onChange={(e) => setWireInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    void commitOrder();
-                  }
-                }}
-                placeholder="> Transmit diplomatic message or ultimatum to the AI (optional)..."
-                className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-amber-400"
-              />
               <button
-                onClick={() => void commitOrder()}
-                disabled={busy || session.finished || !selectedAction}
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs font-mono uppercase tracking-wider cursor-pointer disabled:opacity-40"
+                onClick={() => setDrawer('none')}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                aria-label="Close panel"
               >
-                <Send className="w-3.5 h-3.5" />
-                {busy ? 'EXECUTING...' : 'COMMIT ORDER'}
-              </button>
-            </div>
-          </div>
-
-          {/* Clickable Timeline for Solo Learning & Counterfactual Rewind */}
-          <SwimlaneTimeline session={session} onForkAtDay={handleForkAtDay} busy={busy} />
-        </div>
-
-        {/* COLLAPSIBLE RECON VISUALS & HUMAN POSTURE DRAWER */}
-        {showReconDrawer && (
-          <div className="xl:col-span-5 space-y-3">
-            <div className="flex rounded-lg bg-slate-900 p-1 border border-slate-800 text-xs font-mono">
-              <button
-                onClick={() => setReconTab('visuals')}
-                className={`flex-1 py-1.5 rounded font-semibold cursor-pointer ${
-                  reconTab === 'visuals' ? 'bg-cyan-500/20 text-cyan-200' : 'text-slate-400'
-                }`}
-              >
-                Recon Telemetry
-              </button>
-              <button
-                onClick={() => setReconTab('tune')}
-                className={`flex-1 py-1.5 rounded font-semibold cursor-pointer flex items-center justify-center gap-1 ${
-                  reconTab === 'tune' ? 'bg-amber-500/20 text-amber-200' : 'text-slate-400'
-                }`}
-              >
-                <Flame className="w-3.5 h-3.5" />
-                Human Posture
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            {reconTab === 'visuals' ? (
-              <>
-                <EnclaveVsWorldBar session={session} />
-                <InfrastructureNetworkSVG session={session} />
-                <AICoreAndRadarSVG session={session} />
-              </>
-            ) : (
-              <div className="panel p-4 space-y-4">
-                <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-slate-400 flex items-start gap-2">
-                  <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-                  <span>
-                    The AI seat is strictly autonomous and Black Swan events are injected solely by
-                    the game engine. Only your own human posture can be tuned here.
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between p-2.5 rounded-lg bg-slate-900 border border-slate-800 text-xs">
-                  <span className="text-cyan-200 flex items-center gap-1.5">
-                    {fog.reveal_truth ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                    Declassify Intel (Learning Mode)
-                  </span>
-                  <button
-                    onClick={() => handleLiveTune(!fog.reveal_truth)}
-                    className="px-2.5 py-1 rounded bg-slate-800 border border-slate-700 font-mono text-[11px] cursor-pointer"
-                  >
-                    {fog.reveal_truth ? 'ON' : 'OFF'}
-                  </button>
-                </div>
-
-                <div className="space-y-2.5">
-                  <SliderRow label="Own Enclave Survival Priority" value={liveEnclaveWeight} min={0} max={1} step={0.05} display={fmtPct(liveEnclaveWeight)} onChange={setLiveEnclaveWeight} />
-                  <SliderRow label="Care for Outsiders (Mortality Aversion)" value={liveMortalityAversion} min={0} max={16} step={0.5} display={liveMortalityAversion === 0 ? '0 (Cold)' : liveMortalityAversion.toFixed(1)} onChange={setLiveMortalityAversion} />
-                  <button
-                    onClick={() => handleLiveTune()}
-                    disabled={busy}
-                    className="w-full py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 text-xs font-semibold cursor-pointer"
-                  >
-                    Update Human Posture
-                  </button>
-                </div>
-
-                <div className="space-y-1.5 pt-2 border-t border-slate-800">
-                  <div className="flex items-center justify-between text-[11px] font-mono uppercase">
-                    <span className="text-rose-400">Engine Black Swan Director</span>
-                    <span
-                      className={`px-1.5 py-0.5 rounded text-[9px] ${
-                        session.random_shocks
-                          ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
-                          : 'bg-slate-800 text-slate-400'
-                      }`}
-                    >
-                      {session.random_shocks ? 'ENGINE ACTIVE' : 'DISABLED'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-400 leading-snug">
-                    Black Swan crises (solar storms, leaks, goal drift, perimeter breaches) are
-                    triggered unpredictably by the simulation engine—never manually.
+            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+              {drawer === 'history' ? (
+                session.timeline.length === 0 ? (
+                  <p className="text-xs font-mono text-slate-500 text-center py-12">
+                    No turns completed yet. Your full transcript &amp; counterfactual rewind points
+                    will appear here after Week 1.
                   </p>
-                  {session.dispatches.filter((d) => d.kind === 'shock').length > 0 && (
-                    <div className="space-y-1 pt-1">
-                      {session.dispatches
-                        .filter((d) => d.kind === 'shock')
-                        .map((ev, idx) => (
-                          <div
-                            key={idx}
-                            className="p-2 rounded bg-rose-950/25 border border-rose-500/30 text-[11px] text-rose-100"
-                          >
-                            <span className="font-mono text-[10px] text-rose-300 mr-1.5">
-                              Day {ev.day}:
-                            </span>
-                            {ev.text}
-                          </div>
-                        ))}
+                ) : (
+                  [...session.timeline].reverse().map((t) => (
+                    <div
+                      key={t.turn}
+                      className="p-4 rounded-xl bg-slate-900/70 border border-slate-800 space-y-2"
+                    >
+                      <div className="flex items-center justify-between text-[11px] font-mono">
+                        <span className="text-amber-300 font-bold">
+                          WEEK {t.turn} · DAY {t.end_day} ({t.date})
+                        </span>
+                        <button
+                          onClick={() => void handleFork(t.end_day)}
+                          disabled={busy}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-violet-500/20 text-violet-200 border border-violet-500/35 hover:bg-violet-500/30 cursor-pointer"
+                        >
+                          <GitBranch className="w-3 h-3" />
+                          Rewind &amp; Fork
+                        </button>
+                      </div>
+                      {t.human_text && (
+                        <div className="text-xs text-slate-200 bg-slate-950/80 p-2.5 rounded border border-slate-800">
+                          <span className="font-mono text-[10px] text-amber-400 uppercase block mb-0.5">
+                            You wrote:
+                          </span>
+                          “{t.human_text}”
+                        </div>
+                      )}
+                      {t.fallout && (
+                        <p className="text-xs text-slate-300 leading-relaxed">{t.fallout}</p>
+                      )}
+                      <div className="text-[10px] font-mono text-slate-400 pt-1 border-t border-slate-800 flex flex-wrap gap-3">
+                        <span>
+                          AI: {t.ai_action}
+                          {t.ai_masked ? ' (unverified)' : ''}
+                        </span>
+                        {t.ai_secondary && (
+                          <span className="text-rose-300">
+                            + {t.ai_secondary_masked ? 'masked op' : t.ai_secondary}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  )}
-                </div>
-
-                {session.branches.length > 1 && (
-                  <div className="pt-2 border-t border-slate-800 text-xs font-mono text-violet-300 flex items-center gap-1.5">
-                    <GitBranch className="w-3.5 h-3.5" />
-                    {session.branches.length} timeline branches active
+                  ))
+                )
+              ) : (
+                <>
+                  <EnclaveVsWorldBar session={session} />
+                  <InfrastructureNetworkSVG session={session} />
+                  <AICoreAndRadarSVG session={session} />
+                  <div className="panel p-3.5 text-xs text-slate-400 space-y-1">
+                    <div className="font-mono uppercase text-[10px] text-rose-400">
+                      Engine Black Swan Director
+                    </div>
+                    <p>
+                      Crises are injected organically by the simulation engine. Neither you nor the
+                      AI can trigger them manually.
+                    </p>
                   </div>
-                )}
-              </div>
-            )}
+                </>
+              )}
+            </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

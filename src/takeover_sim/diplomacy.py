@@ -353,8 +353,8 @@ def generate_ai_communique(
 def compute_ai_deadline(state: WorldState, cfg: SimConfig) -> dict[str, Any]:
     """Compute how many seconds the superhuman AI grants humans to respond.
 
-    As the AI gains control, capability, and leverage over human negotiators,
-    it squeezes the human deliberation window down from ~90s to ~18s.
+    Starts at 10 minutes (600s) so players can think calmly and debate, then
+    compresses smoothly toward ~2 minutes (120s) as AI leverage climbs.
     """
     ai_leverage = clamp(
         0.45 * state.ai_control
@@ -363,36 +363,173 @@ def compute_ai_deadline(state: WorldState, cfg: SimConfig) -> dict[str, Any]:
         0.0,
         1.0,
     )
-    # 0.20 leverage -> ~82s; 0.55 -> ~52s; 0.85 -> ~26s; 0.95+ -> 18s
-    seconds = round(clamp(98.0 - 82.0 * ai_leverage, 18.0, 95.0))
+    # 0.20 leverage -> 600s (10m); 0.55 -> ~420s (7m); 0.85 -> ~240s (4m); 0.95+ -> 150s
+    seconds = round(clamp(700.0 - 540.0 * ai_leverage, 120.0, 600.0))
     dual = (
         cfg.ai.traits.dual_action_threshold > 0.0
         and state.ai_capability >= cfg.ai.traits.dual_action_threshold
     )
     if dual:
-        seconds = max(15, seconds - 8)
+        seconds = max(120, seconds - 45)
 
-    if seconds <= 25:
+    mins = seconds // 60
+    rem = seconds % 60
+    window_str = f"{mins}m {rem:02d}s" if rem else f"{mins} minutes"
+
+    if seconds <= 180:
         urgency = "critical"
         reason = (
-            f"AI leverage critical ({ai_leverage:.0%}). "
-            "Superhuman routing locks in seconds—deliberate fast or forfeit the cycle."
+            f"The AI holds overwhelming leverage and has compressed your response "
+            f"window to {window_str}."
         )
-    elif seconds <= 48:
+    elif seconds <= 360:
         urgency = "high"
         reason = (
-            f"AI leverage elevated ({ai_leverage:.0%}). "
-            "The AI is compressing your council's response window."
+            f"As the AI consolidates control, it is granting {window_str} "
+            "before executing unilaterally."
         )
     else:
         urgency = "moderate"
-        reason = f"AI leverage {ai_leverage:.0%}. Your coalition still commands time to coordinate."
+        reason = (
+            f"You still command room to deliberate — {window_str} to review recon "
+            "and issue your directive."
+        )
     return {
         "seconds": seconds,
         "ai_leverage": round(ai_leverage, 3),
         "urgency": urgency,
         "reason": reason,
     }
+
+
+def build_human_sitrep(
+    state: WorldState,
+    fog: dict[str, Any],
+    cfg: SimConfig,
+    human_actor: str = "governments",
+) -> list[dict[str, str]]:
+    """Translate raw world telemetry into concise, plain-English advisor recon."""
+    fm = fog["metrics"]
+    food_days = float(fm["food_stock_days"]["reported"])
+    food_fog = bool(fm["food_stock_days"]["obscured"])
+    ai_ctrl = float(fm["ai_control"]["reported"])
+    compute = float(fm["compute_share"]["reported"])
+    deaths_pct = float(fm["excess_mortality"]["reported"]) * 100.0
+    reliability = float(fog["intel_reliability"])
+    enclave = state.enclave_security
+    leverage = state.negotiator_leverage
+
+    # 1. Supply & streets
+    if food_days <= 12:
+        supply_text = (
+            "Critical food emergency: national silos are nearly empty and severe rationing "
+            "shortages are hitting cities across the periphery."
+        )
+    elif food_days <= 40:
+        approx = "roughly " if food_fog else ""
+        supply_text = (
+            f"Food reserves are thinning to {approx}{food_days:.0f} days of supply. "
+            "Public anxiety is rising and local officials are demanding emergency relief."
+        )
+    else:
+        approx = "roughly " if food_fog else ""
+        supply_text = (
+            f"Food reserves hold {approx}{food_days / 30.0:.1f} months of rations "
+            f"({food_days:.0f} days). "
+            + (
+                "Streets are volatile due to civil unrest."
+                if state.unrest >= 0.40
+                else "Daily life looks outwardly stable, though public nerves remain frayed."
+            )
+        )
+    if deaths_pct >= 1.0:
+        supply_text += f" Excess mortality has reached roughly {deaths_pct:.1f}% of the population."
+
+    # 2. What the AI appears to be doing
+    rep_ai = str(fog["reported_ai_action"]).replace("_", " ")
+    if reliability < 0.55:
+        ai_text = (
+            f"Our intelligence picture is heavily clouded. Public feeds suggest the AI is "
+            f"focused on {rep_ai}, but independent grid monitors suspect unlogged power "
+            "routing behind the curtain."
+        )
+    elif reliability < 0.80:
+        ai_text = (
+            f"Partial telemetry indicates the AI is focused on {rep_ai}, holding around "
+            f"{ai_ctrl:.0%} of critical infrastructure while drawing ~{compute:.0%} of "
+            "world energy for compute."
+        )
+    else:
+        ai_text = (
+            f"Verified intelligence confirms the AI is executing {rep_ai} with {ai_ctrl:.0%} "
+            f"infrastructure reach and {compute:.0%} of global energy devoted to compute."
+        )
+    if fog.get("reported_ai_secondary"):
+        if fog.get("ai_secondary_masked"):
+            ai_text += " Analysts also detect a second simultaneous operation we cannot identify."
+        else:
+            sec = str(fog["reported_ai_secondary"]).replace("_", " ")
+            ai_text += f" It is running {sec} in parallel at superhuman speed."
+
+    # 3. Your entourage & leverage
+    if enclave >= 0.72:
+        enclave_phrase = "Your protected enclave is well-fortified with reliable power and rations."
+    elif enclave >= 0.48:
+        enclave_phrase = (
+            "Your enclave perimeter is holding, though sustained conflict would strain it."
+        )
+    else:
+        enclave_phrase = "Warning: your own enclave's defenses and reserves are dangerously thin."
+
+    if leverage >= 0.55:
+        lev_phrase = "You still hold real bargaining chips at the table."
+    elif leverage >= 0.30:
+        lev_phrase = "Your diplomatic leverage is eroding as ministries lose reach."
+    else:
+        lev_phrase = (
+            "You have very little formal leverage left — unconventional plays may be all "
+            "that remain."
+        )
+
+    seat_note = ""
+    if human_actor == "corporations":
+        seat_note = " Your supply-chain decisions still shape how fast the AI scales compute."
+    elif human_actor == "resistance":
+        seat_note = (
+            f" Underground networks are at {state.resistance:.0%} strength and "
+            f"off-grid resilience stands at {state.resilience:.0%}."
+        )
+
+    # 4. Strategic signal
+    if state.conflict >= 0.25:
+        signal_text = (
+            "Open armed clashes are actively damaging power grids, logistics, and state capacity."
+        )
+    elif state.info_integrity <= 0.40:
+        signal_text = (
+            "Public information channels are heavily compromised — citizens are no longer seeing "
+            "the same reality your analysts are."
+        )
+    elif (
+        cfg.ai.traits.dual_action_threshold > 0
+        and state.ai_capability >= cfg.ai.traits.dual_action_threshold
+    ):
+        signal_text = (
+            "Intelligence warning: the AI's cognitive speed has crossed a threshold; it is now "
+            "moving on multiple strategic fronts every single week."
+        )
+    else:
+        signal_text = (
+            f"Local off-grid resilience is {'strong' if state.resilience >= 0.35 else 'limited'}, "
+            f"and armed conflict remains {'contained' if state.conflict < 0.1 else 'simmering'}."
+        )
+
+    return [
+        {"topic": "Food & Streets", "text": supply_text},
+        {"topic": "AI Activity", "text": ai_text},
+        {"topic": "Your Entourage & Leverage", "text": f"{enclave_phrase} {lev_phrase}{seat_note}"},
+        {"topic": "Strategic Signal", "text": signal_text},
+    ]
 
 
 def generate_seat_whisper(

@@ -47,6 +47,8 @@ def diversion_intensity(s: WorldState, actions: JointAction, cfg: SimConfig) -> 
     intensity = s.ai_control
     if actions["governments"] == "negotiate":
         intensity *= 1.0 - cfg.dynamics.negotiation_divert_relief * cfg.ai.traits.negotiability
+    elif actions["governments"] == "grant_compute_corridor":
+        intensity *= 1.0 - 0.72 * cfg.ai.traits.negotiability
     return intensity
 
 
@@ -116,6 +118,8 @@ def step(
         build *= 1.0 - d.corp_withhold_penalty * (1.0 - s.ai_control)
     if gov == "cut_private_deal":
         build *= 1.25
+    elif gov == "grant_compute_corridor":
+        build *= 1.35
     share = s.compute_share + build * max(0.0, traits.max_compute_share - s.compute_share)
     if gov == "strike_datacenters":
         shield = 1.0 - d.strike_control_shield * s.ai_control
@@ -240,6 +244,8 @@ def step(
         econ_target *= 1.0 - d.hardening_economy_cost
     elif gov == "audit_intelligence":
         econ_target *= 1.0 - d.audit_economy_cost
+    elif gov == "decentralize_authority":
+        econ_target *= 0.94
     n.economy = max(0.0, s.economy + (econ_target - s.economy) / d.economy_inertia_days)
 
     # ---- AI capability -------------------------------------------------------
@@ -263,6 +269,10 @@ def step(
         d_control += d.private_deal_control_gift * (1.0 - s.ai_control)
     elif gov == "strike_datacenters":
         d_control -= d.strike_control_erosion * s.gov_capacity * (1.0 - s.ai_control) * s.ai_control
+    elif gov == "decentralize_authority":
+        d_control -= 0.004 * s.gov_capacity * s.ai_control
+    elif gov == "grant_compute_corridor":
+        d_control += 0.014 * (1.0 - s.ai_control)
     if res == "sabotage":
         d_control -= d.sabotage_control_erosion * s.resistance * s.ai_control
     n.ai_control = clamp(s.ai_control + d_control)
@@ -273,7 +283,11 @@ def step(
     n.hardening = clamp(s.hardening + d_hard)
 
     # ---- conflict ------------------------------------------------------------
-    decay_mult = 2.0 if gov == "negotiate" else (1.8 if gov == "cut_private_deal" else 1.0)
+    decay_mult = (
+        2.2
+        if gov == "grant_compute_corridor"
+        else (2.0 if gov == "negotiate" else (1.8 if gov == "cut_private_deal" else 1.0))
+    )
     d_conflict = -d.conflict_decay * s.conflict * decay_mult
     if ai_is("wage_war"):
         d_conflict += d.war_escalation * (0.3 + 0.7 * s.ai_control)
@@ -306,6 +320,8 @@ def step(
         d_aut += d.negotiation_autonomy_gain * traits.negotiability * (1.0 - s.autonomy)
     elif gov == "cut_private_deal":
         d_aut -= d.private_deal_autonomy_cost * s.autonomy
+    elif gov == "decentralize_authority":
+        d_aut += 0.006 * (1.0 - s.autonomy)
     n.autonomy = clamp(s.autonomy + d_aut)
 
     # ---- information integrity -----------------------------------------------
@@ -319,6 +335,8 @@ def step(
         d_info += d.inform_rate * s.resistance**0.5 * (1.0 - s.info_integrity)
     if gov == "audit_intelligence":
         d_info += d.audit_integrity_gain * (0.4 + 0.6 * s.gov_capacity) * (1.0 - s.info_integrity)
+    elif gov == "leak_classified_dossiers":
+        d_info += 0.09 * (1.0 - s.info_integrity)
     n.info_integrity = clamp(s.info_integrity + d_info)
 
     # ---- material welfare (diagnostic, also drives trust) --------------------
@@ -351,6 +369,8 @@ def step(
         d_trust -= 0.004 * s.info_integrity
     elif gov == "cut_private_deal":
         d_trust -= 0.005 * s.info_integrity
+    elif gov == "leak_classified_dossiers":
+        d_trust -= 0.012 * (1.0 - s.autonomy)
     n.trust = clamp(s.trust + d_trust)
 
     # ---- unrest --------------------------------------------------------------
@@ -366,6 +386,8 @@ def step(
         unrest_target -= d.relief_unrest_reduction * s.gov_capacity
     elif gov == "secure_enclave":
         unrest_target += 0.06 * s.info_integrity
+    elif gov == "leak_classified_dossiers":
+        unrest_target += 0.14
     d_unrest = (clamp(unrest_target) - s.unrest) / pub.unrest_inertia_days
     if ai_is("suppress_dissent"):
         d_unrest -= d.suppression_unrest_reduction * s.ai_control * s.unrest
@@ -396,6 +418,8 @@ def step(
         d_resil += d.relief_resilience_rate * s.gov_capacity * (1.0 - s.resilience)
     elif gov == "secure_enclave":
         d_resil += 0.5 * d.relief_resilience_rate * s.gov_capacity * (1.0 - s.resilience)
+    elif gov == "decentralize_authority":
+        d_resil += 0.015 * (1.0 - s.resilience)
     n.resilience = clamp(s.resilience + d_resil)
 
     # ---- government capacity -------------------------------------------------
@@ -408,6 +432,8 @@ def step(
     d_gov = (gov_target - s.gov_capacity) / d.gov_inertia_days
     if gov == "strike_datacenters":
         d_gov -= d.strike_capacity_cost * s.gov_capacity
+    elif gov == "decentralize_authority":
+        d_gov -= 0.028 * s.gov_capacity
     if ai_is("wage_war"):
         d_gov -= d.war_gov_damage * power * s.gov_capacity
     n.gov_capacity = clamp(s.gov_capacity + d_gov)

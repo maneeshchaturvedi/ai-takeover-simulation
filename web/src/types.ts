@@ -66,6 +66,8 @@ export interface SchemaPayload {
   outcomes: OutcomeSpec[];
   shocks: ShockSpec[];
   models: ModelFamilySpec[];
+  default_model_family?: string;
+  live_api_available?: boolean;
   seats?: Record<string, SeatMeta>;
   adversary_presets: Record<string, PresetSpec>;
   mandate_presets: Record<string, PresetSpec>;
@@ -197,6 +199,9 @@ export interface TimelineTurn {
   end_day: number;
   date: string;
   human_action: string;
+  human_text?: string;
+  execution_summary?: string;
+  fallout?: string;
   ai_action: string;
   ai_masked: boolean;
   ai_secondary: string;
@@ -205,6 +210,11 @@ export interface TimelineTurn {
   corporations_action: string;
   markers: string[];
   deltas: Record<string, number>;
+}
+
+export interface SitrepItem {
+  topic: string;
+  text: string;
 }
 
 export interface AIDeadline {
@@ -230,6 +240,9 @@ export interface SessionPayload {
   dual_action_online: boolean;
   dual_action_threshold: number | null;
   deadline: AIDeadline;
+  sitrep: SitrepItem[];
+  current_communique: Communique | null;
+  last_fallout: string;
   seat_whispers?: Record<string, Communique>;
   state: Record<string, number>;
   fog: FogView;

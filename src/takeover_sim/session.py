@@ -40,6 +40,7 @@ from takeover_sim.diplomacy import (
     ActiveTreaty,
     Communique,
     DealOffer,
+    build_human_sitrep,
     compute_ai_deadline,
     generate_ai_communique,
     generate_seat_whisper,
@@ -49,6 +50,7 @@ from takeover_sim.diplomacy import (
 from takeover_sim.dynamics import clamp, step
 from takeover_sim.engine import DecisionRecord, Event, _detect_events
 from takeover_sim.fog import MASKED_AI_ACTIONS, compute_fog_view
+from takeover_sim.interpreter import generate_live_ai_reply, interpret_directive
 from takeover_sim.metrics import summarize
 from takeover_sim.objectives import weights
 from takeover_sim.shocks import apply_shock, maybe_roll_shock
@@ -484,14 +486,16 @@ class SimulationSession:
         *,
         human_action: str | None = None,
         human_actions: dict[str, str] | None = None,
+        free_text: str = "",
         deal_response: str = "ignore",  # accept | reject | ignore
         diplomatic_message: str = "",
         inject_shock_id: str | None = None,
     ) -> dict[str, Any]:
         """Advance the active branch by one decision interval (e.g. 7 simulated days).
 
-        ``human_action`` supplies the single-player seat's move; ``human_actions``
-        supplies simultaneous moves for multiple human personas in multiplayer rooms.
+        Players can submit either an explicit ``human_action`` OR plain-English
+        ``free_text`` (which is interpreted via LLM / semantic engine into a
+        validated kernel action + deal response).
         """
         b = self.branch
         if b.history[-1].day >= b.cfg.run.days:
@@ -503,6 +507,24 @@ class SimulationSession:
         day = state.day
         today = clock.at(day)
         today_iso = today.isoformat()
+
+        # Interpret plain-English free text when no explicit button action was passed
+        typed_text = (free_text or diplomatic_message).strip()
+        execution_summary = ""
+        if human_action is None and not human_actions and typed_text:
+            interp = interpret_directive(
+                self.human_actor,
+                typed_text,
+                cfg,
+                pending_offer=b.pending_offer,
+                use_live_llm=self.doctrine.live_llm_active,
+            )
+            human_action = interp.action
+            if deal_response == "ignore" and interp.deal_response != "ignore":
+                deal_response = interp.deal_response
+            execution_summary = interp.execution_summary
+        elif human_action is not None:
+            execution_summary = f"Your ministries executed {human_action.replace('_', ' ')}."
 
         # 1. Handle deal response before decisions lock in
         if b.pending_offer is not None:
@@ -529,15 +551,15 @@ class SimulationSession:
                 )
                 b.pending_offer = None
 
-        # 2. Record optional human diplomatic note
-        if diplomatic_message.strip():
+        # 2. Record human typed directive / diplomatic note
+        if typed_text:
             b.communiques.append(
                 Communique(
                     day=day,
                     date=today_iso,
                     sender="human",
-                    headline=f"YOUR DISPATCH ({self.human_actor.upper()})",
-                    body=diplomatic_message.strip()[:500],
+                    headline=f"YOUR DIRECTIVE ({self.human_actor.upper()})",
+                    body=typed_text[:600],
                     tone="calm",
                 )
             )
@@ -615,9 +637,14 @@ class SimulationSession:
 
         validate_joint_action(chosen)
         b.in_force = chosen
-        b.recent_audit = chosen.get("governments") == "audit_intelligence"
-        if b.recent_audit:
+        b.recent_audit = chosen.get("governments") in (
+            "audit_intelligence",
+            "leak_classified_dossiers",
+        )
+        if chosen.get("governments") == "audit_intelligence":
             b.audit_count += 1
+        elif chosen.get("governments") == "leak_classified_dossiers":
+            b.audit_count += 2
         b.decision_index += 1
 
         # 5. Advance kernel for one decision interval (or until run.days)
@@ -675,6 +702,37 @@ class SimulationSession:
                     }
                 )
 
+        # Build plain-English fallout narrative for the previous turn
+        d_food = cur.food_stock_days - state.food_stock_days
+        d_enc = cur.enclave_security - state.enclave_security
+        d_info = cur.info_integrity - state.info_integrity
+        d_conf = cur.conflict - state.conflict
+        fallout_bits: list[str] = []
+        if d_food <= -4.0:
+            fallout_bits.append(f"food stocks dropped by {abs(d_food):.0f} days")
+        elif d_food >= 3.0:
+            fallout_bits.append(f"food reserves rose by {d_food:.0f} days")
+        if d_enc >= 0.03:
+            fallout_bits.append("your enclave perimeter grew stronger")
+        elif d_enc <= -0.03:
+            fallout_bits.append("your enclave reserves weakened")
+        if d_info >= 0.08:
+            fallout_bits.append("public telemetry cleared noticeably")
+        elif d_info <= -0.06:
+            fallout_bits.append("information channels grew murkier")
+        if d_conf >= 0.05:
+            fallout_bits.append("armed clashes escalated")
+        elif d_conf <= -0.04:
+            fallout_bits.append("fighting cooled down")
+        if not fallout_bits:
+            fallout_bits.append("conditions shifted subtly beneath the surface")
+        fallout_text = (
+            (f"{execution_summary} " if execution_summary else "")
+            + "Over the past week, "
+            + ", ".join(fallout_bits)
+            + "."
+        )
+
         # Record structured turn entry for visual swimlane timeline & week deltas
         b.turn_log.append(
             {
@@ -683,6 +741,9 @@ class SimulationSession:
                 "end_day": cur.day,
                 "date": end_iso,
                 "actions": dict(b.in_force),
+                "human_text": typed_text[:400],
+                "execution_summary": execution_summary,
+                "fallout": fallout_text,
                 "markers": turn_markers,
                 "deltas": {
                     "enclave_security": round(cur.enclave_security - state.enclave_security, 4),
@@ -708,15 +769,59 @@ class SimulationSession:
             b.in_force,
             b.treaties,
             human_actor=self.human_actor,
-            human_message=diplomatic_message,
+            human_message=typed_text,
             recent_betrayal=recent_betrayal,
             turn_index=b.decision_index,
         )
+        if self.doctrine.live_llm_active and typed_text:
+            live_fog = compute_fog_view(cur, b.in_force, cfg, reveal_truth=False)
+            live_sitrep = build_human_sitrep(cur, live_fog, cfg, human_actor=self.human_actor)
+            live_body = generate_live_ai_reply(
+                cfg,
+                self.doctrine.codename,
+                typed_text,
+                live_sitrep,
+                b.in_force["ai"],
+                comm.body,
+            )
+            comm = Communique(
+                day=comm.day,
+                date=comm.date,
+                sender=comm.sender,
+                headline=comm.headline,
+                body=live_body,
+                tone=comm.tone,
+                offer=comm.offer,
+                meta=comm.meta,
+            )
         b.communiques.append(comm)
         if comm.offer is not None:
             b.pending_offer = comm.offer
 
         self._save_checkpoint(b)
+        return self.to_payload()
+
+    def set_stance(self, stance: str) -> dict[str, Any]:
+        """Shift the player's human stance mid-crisis (e.g. Humanitarian -> Save Entourage)."""
+        if stance not in NEGOTIATOR_MANDATES:
+            raise ValueError(
+                f"unknown stance '{stance}'; choose from {', '.join(NEGOTIATOR_MANDATES)}"
+            )
+        b = self.branch
+        overrides = list(NEGOTIATOR_MANDATES[stance]["overrides"])
+        raw = apply_overrides(b.cfg.to_dict(), overrides)
+        b.cfg = config_from_dict(raw)
+        self.mandate_preset = stance
+        clock = SimClock.from_iso(b.cfg.run.start_date)
+        label = NEGOTIATOR_MANDATES[stance]["label"]
+        b.dispatches.append(
+            {
+                "day": b.history[-1].day,
+                "date": clock.at(b.history[-1].day).isoformat(),
+                "kind": "stance",
+                "text": f"STANCE SHIFT: You pivoted your mandate to {label}.",
+            }
+        )
         return self.to_payload()
 
     def inject_shock(self, shock_id: str) -> dict[str, Any]:
@@ -938,6 +1043,9 @@ class SimulationSession:
                     "end_day": entry["end_day"],
                     "date": entry["date"],
                     "human_action": acts.get(self.human_actor, "hold"),
+                    "human_text": entry.get("human_text", ""),
+                    "execution_summary": entry.get("execution_summary", ""),
+                    "fallout": entry.get("fallout", ""),
                     "ai_action": MASKED_AI_ACTIONS[ai_act] if masked else ai_act,
                     "ai_masked": masked,
                     "ai_secondary": "masked_op" if sec_masked else ai_sec,
@@ -957,6 +1065,11 @@ class SimulationSession:
                 "classified": True,
             }
 
+        sitrep = build_human_sitrep(cur, fog, b.cfg, human_actor=self.human_actor)
+        ai_comms = [c for c in b.communiques if c.sender == "ai"]
+        current_comm = ai_comms[-1].to_dict() if ai_comms else None
+        last_fallout = timeline[-1]["fallout"] if timeline else ""
+
         return {
             "session_id": self.id,
             "human_actor": self.human_actor,
@@ -973,6 +1086,9 @@ class SimulationSession:
             "dual_action_online": dual_online,
             "dual_action_threshold": b.cfg.ai.traits.dual_action_threshold if reveal else None,
             "deadline": compute_ai_deadline(cur, b.cfg),
+            "sitrep": sitrep,
+            "current_communique": current_comm,
+            "last_fallout": last_fallout,
             "seat_whispers": {
                 seat: generate_seat_whisper(
                     seat, cur, clock.at(cur.day).isoformat(), b.cfg, b.in_force, b.decision_index

@@ -35,6 +35,40 @@ def test_enclave_and_audit_actions_have_expected_directional_effects(cfg):
     assert audit.info_integrity > hold.info_integrity
     assert audit.negotiator_leverage > hold.negotiator_leverage
 
+    # Contrarian actions: decentralize, leak dossiers, grant compute corridor
+    dec = simulate(
+        initial_state(cfg),
+        dict(default_joint_action(), governments="decentralize_authority"),
+        cfg,
+        40,
+    )
+    assert dec.resilience > hold.resilience
+    assert dec.gov_capacity < hold.gov_capacity
+
+    leak = simulate(
+        initial_state(cfg),
+        dict(default_joint_action(), governments="leak_classified_dossiers"),
+        cfg,
+        40,
+    )
+    assert leak.info_integrity > hold.info_integrity
+    assert leak.unrest > hold.unrest
+
+    divert_cfg = make_config("ai.traits.negotiability=0.8")
+    div_only = simulate(
+        initial_state(divert_cfg),
+        dict(default_joint_action(), ai="divert_resources"),
+        divert_cfg,
+        60,
+    )
+    corridor = simulate(
+        initial_state(divert_cfg),
+        dict(default_joint_action(), ai="divert_resources", governments="grant_compute_corridor"),
+        divert_cfg,
+        60,
+    )
+    assert corridor.food_stock_days > div_only.food_stock_days
+
 
 def test_selfish_government_tuning_prioritizes_enclave_survival():
     cfg = make_config(
@@ -213,6 +247,24 @@ def test_fastapi_endpoints_end_to_end():
     assert stepped.json()["ai_intel"]["audits_completed"] == 1
     assert len(stepped.json()["timeline"]) == 1
 
+    # Free-text natural-language directive (no action button required!)
+    free_step = client.post(
+        f"/api/sessions/{sid}/step",
+        json={"free_text": "Leak the classified power logs directly to independent journalists."},
+    )
+    assert free_step.status_code == 200
+    fs = free_step.json()
+    assert fs["day"] == 14
+    assert fs["last_turn"]["human_action"] == "leak_classified_dossiers"
+    assert fs["last_fallout"]
+    assert len(fs["sitrep"]) >= 3
+    assert fs["current_communique"] is not None
+
+    # Stance-only mid-crisis shift (e.g. pivoting to Save Your Entourage)
+    shifted = client.post(f"/api/sessions/{sid}/stance", json={"stance": "ruthless_survivor"})
+    assert shifted.status_code == 200
+    assert shifted.json()["mandate_preset"] == "ruthless_survivor"
+
     # Attempting to play the AI seat in Crisis Control is strictly rejected
     blocked_ai_seat = client.post(
         "/api/sessions",
@@ -267,8 +319,9 @@ def test_ai_deadline_compresses_as_ai_leverage_rises():
     )
     low_dl = compute_ai_deadline(initial_state(low_cfg), low_cfg)
     high_dl = compute_ai_deadline(initial_state(high_cfg), high_cfg)
+    assert low_dl["seconds"] >= 450
     assert low_dl["seconds"] > high_dl["seconds"]
-    assert high_dl["seconds"] <= 30
+    assert high_dl["seconds"] <= 240
 
 
 def test_multiplayer_room_chat_whispers_and_simultaneous_secret_orders():
@@ -333,10 +386,13 @@ def test_multiplayer_room_chat_whispers_and_simultaneous_secret_orders():
     assert v2_mid["my_order"] is None
     assert v2_mid["locked_seats"] == ["governments"]
 
-    # Player 2 locks secret order: turn resolves immediately!
+    # Player 2 locks secret order using plain-English free text: turn resolves immediately!
     o2 = client.post(
         f"/api/rooms/{code}/order",
-        json={"player_id": p2, "action": "withhold_supply", "deal_response": "ignore", "note": ""},
+        json={
+            "player_id": p2,
+            "free_text": "Freeze all chip and power deliveries to the AI clusters immediately.",
+        },
     )
     assert o2.status_code == 200
     assert o2.json()["session"]["day"] == 7

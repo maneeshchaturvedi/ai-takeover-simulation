@@ -80,7 +80,11 @@ some local resilience), `negotiate` (autonomy gains and reduced diversion in pro
 `secure_enclave` (siphons reserves to fortify your own enclave at the periphery's expense),
 `cut_private_deal` (cedes control and boosts AI compute in return for enclave sanctuary and
 lower conflict), `audit_intelligence` (restores information integrity, pierces Fog of War,
-and builds negotiator leverage).
+and builds negotiator leverage), `decentralize_authority` (transfers administrative
+control to local communities—reducing central capacity while raising resilience and
+autonomy), `leak_classified_dossiers` (dumps government telemetry to the public—sharply
+clearing Fog of War at the cost of immediate unrest), `grant_compute_corridor` (concedes
+a bounded energy/compute corridor to blunt resource diversion and cool conflict).
 
 **Superhuman Dual-Action Bandwidth:** When `ai.traits.dual_action_threshold > 0` and
 `ai_capability >= dual_action_threshold`, the AI may execute a complementary secondary

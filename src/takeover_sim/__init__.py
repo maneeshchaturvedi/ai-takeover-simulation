@@ -8,4 +8,4 @@ from takeover_sim.config import SimConfig, load_config
 from takeover_sim.engine import RunResult, run_simulation
 
 __all__ = ["RunResult", "SimConfig", "load_config", "run_simulation"]
-__version__ = "0.3.0"
+__version__ = "0.4.0"

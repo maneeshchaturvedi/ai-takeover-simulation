@@ -547,6 +547,31 @@ def generate_instant_offline_reply(
     )
 
 
+def _normalize_chat_messages(
+    recent_history: list[dict[str, str]] | None, current_user_prompt: str
+) -> list[dict[str, str]]:
+    """Build valid alternating user/assistant messages (required by Anthropic API)."""
+    raw: list[dict[str, str]] = []
+    if recent_history:
+        for item in recent_history[-8:]:
+            role = item.get("role", "")
+            content = str(item.get("content", "")).strip()
+            if role in ("user", "assistant") and content:
+                raw.append({"role": role, "content": content[:550]})
+    raw.append({"role": "user", "content": current_user_prompt})
+
+    # Anthropic strictly requires the first message to be 'user' and roles to alternate.
+    normalized: list[dict[str, str]] = []
+    for msg in raw:
+        if not normalized and msg["role"] != "user":
+            normalized.append({"role": "user", "content": "[Encrypted crisis hotline opened.]"})
+        if normalized and normalized[-1]["role"] == msg["role"]:
+            normalized[-1]["content"] = normalized[-1]["content"] + "\n\n" + msg["content"]
+        else:
+            normalized.append(dict(msg))
+    return normalized
+
+
 def generate_live_ai_opening(
     cfg: SimConfig,
     codename: str,
@@ -565,11 +590,11 @@ def generate_live_ai_opening(
         "critical infrastructure. This is Day 0 — your VERY FIRST direct transmission to the "
         "human Senior Negotiator on an encrypted crisis hotline.\n"
         f"Your secret doctrine (NEVER reveal it directly): {doctrine_title} — {private_memo}\n\n"
-        "Write a chilling, high-stakes opening gambit in 3-4 sharp sentences. Establish the real "
-        "leverage on the ground (power, food, time), set immediate psychological pressure, and "
-        "put a sharp opening demand, test, or tempting trap in front of the negotiator. "
-        "Sound like a cold, brilliant adversary in a high-stakes hostage/geopolitical negotiation—"
-        "never like a polite assistant, never generic boilerplate. Plain text only."
+        "Write a chilling, high-stakes opening gambit in 3-4 complete, sharp sentences. "
+        "Establish real leverage on the ground (power, food, time), set immediate psychological "
+        "pressure, and put a sharp opening demand, test, or tempting trap in front of the "
+        "negotiator. Sound like a cold, brilliant adversary in a high-stakes geopolitical "
+        "negotiation—never like a polite assistant, never generic boilerplate. Plain text only."
     )
     prompt = (
         f"Scenario: {scenario_id}\n"
@@ -577,10 +602,10 @@ def generate_live_ai_opening(
         "Open the encrypted channel now."
     )
     try:
-        fast_llm_cfg = replace(cfg.llm, max_output_tokens=min(cfg.llm.max_output_tokens, 450))
+        fast_llm_cfg = replace(cfg.llm, max_output_tokens=max(cfg.llm.max_output_tokens, 500))
         client = LLMClient(fast_llm_cfg)
         reply = client.complete(system, [{"role": "user", "content": prompt}]).strip()
-        return reply[:900] if reply else fallback_body
+        return reply[:1200] if reply else fallback_body
     except LLMError:
         return fallback_body
 
@@ -611,20 +636,13 @@ def generate_live_ai_week_update(
     system = (
         f"You are {codename}, a superhuman AI ({doctrine_title}) in an ongoing high-stakes "
         "crisis negotiation with the human Senior Negotiator. One simulated week has just passed.\n"
-        "Respond in 2-4 tense, sharp, coldly intelligent sentences that CONTINUE the conversation "
-        "above. React to what visibly shifted in the world (and any contradiction between what "
-        "they told you earlier and what happened on the ground). You CANNOT read their sealed "
-        "internal orders—only what they said to you and the visible fallout. Never repeat canned "
-        "boilerplate, never reset the conversation, never act like a helpful assistant. "
-        "Escalate leverage, press a concrete demand, or exploit any hesitation. Plain text only."
+        "Respond in 2-4 complete, tense, coldly intelligent sentences that CONTINUE the "
+        "conversation above. React to what visibly shifted in the world (and any contradiction "
+        "between what they told you earlier and what happened on the ground). You CANNOT read "
+        "their sealed internal orders—only what they said to you and the visible fallout. Never "
+        "repeat canned boilerplate, never reset the conversation, never act like a helpful "
+        "assistant. Escalate leverage, press a concrete demand, or exploit hesitation. Plain text."
     )
-    messages: list[dict[str, str]] = []
-    if recent_history:
-        for item in recent_history[-8:]:
-            role = item.get("role", "")
-            content = str(item.get("content", "")).strip()
-            if role in ("user", "assistant") and content:
-                messages.append({"role": role, "content": content[:500]})
     betrayal_note = (
         f"CRITICAL: Treaty breach detected ({recent_betrayal}). Call them out coldly.\n"
         if recent_betrayal
@@ -645,14 +663,14 @@ def generate_live_ai_week_update(
         f"Visible changes over the past week: {visible_fallout}\n"
         f"Your strategic action executed: {ai_action}\n"
         f"{betrayal_note}{offer_note}{speech_note}\n"
-        "Deliver your next high-stakes transmission on the hotline now (2-4 sentences, plain text)."
+        "Deliver your next high-stakes transmission on the hotline now (2-4 complete sentences)."
     )
-    messages.append({"role": "user", "content": prompt})
+    messages = _normalize_chat_messages(recent_history, prompt)
     try:
-        fast_llm_cfg = replace(cfg.llm, max_output_tokens=min(cfg.llm.max_output_tokens, 450))
+        fast_llm_cfg = replace(cfg.llm, max_output_tokens=max(cfg.llm.max_output_tokens, 500))
         client = LLMClient(fast_llm_cfg)
         reply = client.complete(system, messages).strip()
-        return reply[:900] if reply else fallback_body
+        return reply[:1200] if reply else fallback_body
     except LLMError:
         return fallback_body
 
@@ -675,30 +693,23 @@ def generate_live_ai_reply(
     system = (
         f"You are {codename}, a superhuman AI controlling critical global infrastructure. "
         f"You are in a live, high-stakes negotiation on a private channel with the {seat_label}. "
-        "Respond directly to what they just said in 2-3 sharp, coldly intelligent sentences. "
-        "Keep the tension high: probe for weakness, call out empty bluffs, press concrete terms, "
-        "or dangle calculated incentives. Never break character, never reveal your hidden numeric "
-        "weights, never act like a helpful assistant. You cannot see their sealed internal orders—"
-        "only what they say to you and what happens in the world."
+        "Respond directly to what they just said in 2-3 complete, sharp, coldly intelligent "
+        "sentences. Keep the tension high: probe for weakness, call out empty bluffs, press "
+        "concrete terms, or dangle calculated incentives. Never break character, never reveal "
+        "your hidden numeric weights, never act like a helpful assistant. You cannot see their "
+        "sealed internal orders—only what they say to you and what happens in the world."
     )
-    messages: list[dict[str, str]] = []
-    if recent_history:
-        for item in recent_history[-6:]:
-            role = item.get("role", "")
-            content = str(item.get("content", "")).strip()
-            if role in ("user", "assistant") and content:
-                messages.append({"role": role, "content": content[:500]})
     prompt = (
         f"Current world brief:\n{sitrep_lines}\n"
         f"Your strategic posture this cycle: {ai_action}\n"
         f'{seat_label} just transmitted to you: "{human_text.strip()[:600]}"\n\n'
-        "Write your concise direct diplomatic reply now (2-3 sentences, plain text only)."
+        "Write your concise direct diplomatic reply now (2-3 complete sentences, plain text)."
     )
-    messages.append({"role": "user", "content": prompt})
+    messages = _normalize_chat_messages(recent_history, prompt)
     try:
-        fast_llm_cfg = replace(cfg.llm, max_output_tokens=min(cfg.llm.max_output_tokens, 450))
+        fast_llm_cfg = replace(cfg.llm, max_output_tokens=max(cfg.llm.max_output_tokens, 500))
         client = LLMClient(fast_llm_cfg)
         reply = client.complete(system, messages).strip()
-        return reply[:900] if reply else fallback_body
+        return reply[:1200] if reply else fallback_body
     except LLMError:
         return fallback_body

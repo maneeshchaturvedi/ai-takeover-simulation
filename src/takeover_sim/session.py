@@ -40,7 +40,9 @@ from takeover_sim.diplomacy import (
     ActiveTreaty,
     Communique,
     DealOffer,
+    compute_ai_deadline,
     generate_ai_communique,
+    generate_seat_whisper,
     resolve_treaties,
     treaty_from_offer,
 )
@@ -481,11 +483,16 @@ class SimulationSession:
         self,
         *,
         human_action: str | None = None,
+        human_actions: dict[str, str] | None = None,
         deal_response: str = "ignore",  # accept | reject | ignore
         diplomatic_message: str = "",
         inject_shock_id: str | None = None,
     ) -> dict[str, Any]:
-        """Advance the active branch by one decision interval (e.g. 7 simulated days)."""
+        """Advance the active branch by one decision interval (e.g. 7 simulated days).
+
+        ``human_action`` supplies the single-player seat's move; ``human_actions``
+        supplies simultaneous moves for multiple human personas in multiplayer rooms.
+        """
         b = self.branch
         if b.history[-1].day >= b.cfg.run.days:
             return self.to_payload()
@@ -544,6 +551,10 @@ class SimulationSession:
         # 4. Collect simultaneous actor decisions
         actors = self._ensure_actors(cfg)
         chosen = dict(b.in_force)
+        multi_map = dict(human_actions or {})
+        if human_action is not None and self.human_actor not in multi_map:
+            multi_map[self.human_actor] = human_action
+
         for name in ACTOR_NAMES:
             obs = Observation(
                 actor=name,
@@ -555,10 +566,10 @@ class SimulationSession:
                 previous=b.last_seen[name],
                 actions_in_force=dict(b.in_force),
             )
-            if name == self.human_actor and human_action is not None:
+            if name in multi_map:
                 decision = Decision(
-                    human_action,
-                    diplomatic_message.strip() or f"Senior negotiator ordered {human_action}.",
+                    multi_map[name],
+                    diplomatic_message.strip() or f"{name} player ordered {multi_map[name]}.",
                     "human",
                 )
             elif cfg.actor(name).policy == "human":
@@ -959,6 +970,13 @@ class SimulationSession:
             "finished": self.finished,
             "dual_action_online": dual_online,
             "dual_action_threshold": b.cfg.ai.traits.dual_action_threshold if reveal else None,
+            "deadline": compute_ai_deadline(cur, b.cfg),
+            "seat_whispers": {
+                seat: generate_seat_whisper(
+                    seat, cur, clock.at(cur.day).isoformat(), b.cfg, b.in_force, b.decision_index
+                ).to_dict()
+                for seat in ("governments", "corporations", "resistance")
+            },
             "state": cur.to_row(),
             "fog": fog,
             "ai_doctrine": (

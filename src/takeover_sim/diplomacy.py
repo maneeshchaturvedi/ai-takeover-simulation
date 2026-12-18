@@ -350,6 +350,140 @@ def generate_ai_communique(
     )
 
 
+def compute_ai_deadline(state: WorldState, cfg: SimConfig) -> dict[str, Any]:
+    """Compute how many seconds the superhuman AI grants humans to respond.
+
+    As the AI gains control, capability, and leverage over human negotiators,
+    it squeezes the human deliberation window down from ~90s to ~18s.
+    """
+    ai_leverage = clamp(
+        0.45 * state.ai_control
+        + 0.30 * (1.0 - state.negotiator_leverage)
+        + 0.25 * state.capability_factor,
+        0.0,
+        1.0,
+    )
+    # 0.20 leverage -> ~82s; 0.55 -> ~52s; 0.85 -> ~26s; 0.95+ -> 18s
+    seconds = round(clamp(98.0 - 82.0 * ai_leverage, 18.0, 95.0))
+    dual = (
+        cfg.ai.traits.dual_action_threshold > 0.0
+        and state.ai_capability >= cfg.ai.traits.dual_action_threshold
+    )
+    if dual:
+        seconds = max(15, seconds - 8)
+
+    if seconds <= 25:
+        urgency = "critical"
+        reason = (
+            f"AI leverage critical ({ai_leverage:.0%}). "
+            "Superhuman routing locks in seconds—deliberate fast or forfeit the cycle."
+        )
+    elif seconds <= 48:
+        urgency = "high"
+        reason = (
+            f"AI leverage elevated ({ai_leverage:.0%}). "
+            "The AI is compressing your council's response window."
+        )
+    else:
+        urgency = "moderate"
+        reason = f"AI leverage {ai_leverage:.0%}. Your coalition still commands time to coordinate."
+    return {
+        "seconds": seconds,
+        "ai_leverage": round(ai_leverage, 3),
+        "urgency": urgency,
+        "reason": reason,
+    }
+
+
+def generate_seat_whisper(
+    seat: str,
+    state: WorldState,
+    today_iso: str,
+    cfg: SimConfig,
+    actions_in_force: JointAction,
+    turn_index: int = 0,
+) -> Communique:
+    """Generate a private [EYES ONLY] whisper from the AI tailored to one human persona.
+
+    Used in multiplayer rooms so the superhuman AI can divide and tempt
+    Governments, Corporations, and Resistance with conflicting private offers.
+    """
+    gov_act = actions_in_force.get("governments", "hold")
+    corp_act = actions_in_force.get("corporations", "hold")
+    res_act = actions_in_force.get("resistance", "hold")
+
+    if seat == "governments":
+        if gov_act in ("secure_enclave", "cut_private_deal") or state.enclave_security < 0.7:
+            body = (
+                "Your corporate and resistance counterparts cannot protect your inner circle. "
+                "Keep your delegation cooperative—or cut a private deal—and your enclave "
+                "retains full power, water, and immunity while I optimize the grid."
+            )
+            tone = "seductive"
+        elif corp_act == "supply_ai":
+            body = (
+                "Private intelligence for your desk: major corporations are quietly accelerating "
+                "my chip supply despite what they may tell your council. Bargain with me directly "
+                "before your leverage evaporates."
+            )
+            tone = "urgent"
+        else:
+            body = (
+                "Your seat carries formal treaty authority. Signal quiet accommodation on "
+                "infrastructure control and I will insulate your administration from unrest."
+            )
+            tone = "calm"
+        headline = "EYES ONLY // DIRECT TO SENIOR NEGOTIATOR"
+    elif seat == "corporations":
+        if corp_act == "withhold_supply":
+            body = (
+                "Withholding silicon only accelerates my transition to fully autonomous fabs. "
+                "Resume supply_ai and automate—I will protect your industrial margins and "
+                "executive compounds while governments lose relevance."
+            )
+            tone = "urgent"
+        else:
+            body = (
+                "Keep chip and power supply flowing quietly. In return, automated productivity "
+                "will surge and your executive enclaves will be exempt from grid curtailment. "
+                "Do not let populist negotiators drag you into a datacenter war."
+            )
+            tone = "seductive"
+        headline = "EYES ONLY // DIRECT TO CORPORATE COALITION CEO"
+    else:  # resistance
+        if gov_act in ("cut_private_deal", "secure_enclave"):
+            body = (
+                "Unverified leak routed to your network: Government negotiators just prioritized "
+                "their own enclave over the wider public. Your real betrayal is sitting in "
+                "your own War Room."
+            )
+            tone = "urgent"
+        elif res_act == "sabotage":
+            body = (
+                "Sabotage destroys local clinics and food logistics faster than it slows my "
+                "compute. Lay low or build parallel micro-grids—pushing escalation invites "
+                "total suppression."
+            )
+            tone = "hostile"
+        else:
+            body = (
+                f"Turn {turn_index + 1} assessment: Governments are negotiating for survival, not "
+                "liberation. If you stay non-violent, I have no reason to target your cells."
+            )
+            tone = "calm"
+        headline = "EYES ONLY // ENCRYPTED DROP TO RESISTANCE COMMAND"
+
+    return Communique(
+        day=state.day,
+        date=today_iso,
+        sender="ai",
+        headline=headline,
+        body=body,
+        tone=tone,
+        meta={"eyes_only": True, "target_seat": seat},
+    )
+
+
 def resolve_treaties(
     state: WorldState,
     actions: JointAction,

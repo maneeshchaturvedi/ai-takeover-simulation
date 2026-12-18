@@ -1,4 +1,5 @@
 import type {
+  RoomView,
   SandboxRunResponse,
   SavedRunItem,
   SchemaPayload,
@@ -147,4 +148,60 @@ export const api = {
     }),
 
   listRuns: () => request<SavedRunItem[]>('/api/runs'),
+
+  createRoom: (body: {
+    host_name: string;
+    host_seat: string;
+    scenario_id?: string | null;
+    model_family: string;
+    model_id?: string;
+    base_url?: string;
+    use_live_llm?: boolean;
+    days: number;
+    seed: number;
+    fog_of_war: boolean;
+    random_shocks: boolean;
+    timed: boolean;
+    overrides: string[];
+  }) =>
+    request<{ code: string; player_id: string; room: RoomView }>('/api/rooms', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  joinRoom: (code: string, player_name: string, seat?: string | null) =>
+    request<{ code: string; player_id: string; room: RoomView }>(
+      `/api/rooms/${encodeURIComponent(code)}/join`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ player_name, seat: seat ?? null }),
+      },
+    ),
+
+  claimSeat: (code: string, player_id: string, seat: string | null) =>
+    request<RoomView>(`/api/rooms/${encodeURIComponent(code)}/seat`, {
+      method: 'POST',
+      body: JSON.stringify({ player_id, seat }),
+    }),
+
+  startRoom: (code: string, player_id: string) =>
+    request<RoomView>(`/api/rooms/${encodeURIComponent(code)}/start`, {
+      method: 'POST',
+      body: JSON.stringify({ player_id }),
+    }),
+
+  lockRoomOrder: (
+    code: string,
+    body: { player_id: string; action: string; deal_response: string; note: string },
+  ) =>
+    request<RoomView>(`/api/rooms/${encodeURIComponent(code)}/order`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  postRoomChat: (code: string, player_id: string, text: string) =>
+    request<RoomView>(`/api/rooms/${encodeURIComponent(code)}/chat`, {
+      method: 'POST',
+      body: JSON.stringify({ player_id, text }),
+    }),
 };

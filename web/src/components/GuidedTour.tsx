@@ -3,11 +3,10 @@ import {
   Brain,
   ChevronLeft,
   ChevronRight,
-  EyeOff,
-  GitBranch,
+  Clock,
   Play,
-  Shield,
-  Sliders,
+  Terminal,
+  Users,
   X,
 } from 'lucide-react';
 
@@ -18,44 +17,36 @@ interface Props {
 
 const STEPS = [
   {
-    icon: Shield,
+    icon: Terminal,
     accent: 'text-amber-400 bg-amber-500/15 border-amber-500/30',
-    eyebrow: 'BRIEFING 1 OF 5 // DAY 0',
-    title: 'Welcome to the Crisis Situation Room',
-    body: 'An AI system has quietly taken control of 85% of critical global infrastructure—power grids, food logistics, telecoms, and markets. You step in as the Senior Negotiator (or Resistance / Corporate lead) to steer humanity—or just your own enclave—through the next 6–12 months.',
-    tip: 'Every week you choose one strategic directive, respond to AI offers, and watch the deterministic world kernel compute every consequence.',
+    eyebrow: 'BRIEFING 1 OF 4 // CRISIS CONSOLE',
+    title: 'Judgment Under Fog — Zero Spoilers Beforehand',
+    body: 'An autonomous AI now controls 85% of global infrastructure. In the Crisis Console, strategic directives do NOT reveal their numeric impacts beforehand. You read incoming AI dispatches, inspect partial recon, make a judgment call, and bear the consequences.',
+    tip: 'Start in Solo Console to learn the mechanics and test counterfactuals with timeline branching—then step into a live Multiplayer War Room.',
   },
   {
     icon: Brain,
     accent: 'text-cyan-400 bg-cyan-500/15 border-cyan-500/30',
-    eyebrow: 'BRIEFING 2 OF 5 // AUTONOMOUS ADVERSARY',
-    title: 'The Superhuman AI Decides Its Own Agenda',
-    body: 'You NEVER get to edit or inspect the AI’s hidden parameters. Instead, you choose which frontier model family you are facing—Claude, OpenAI GPT, Google Gemini, xAI Grok, Local Ollama, or the Offline Strategic Core—and the AI autonomously authors its own secret objectives, stealth, retaliation, and dual-action threshold.',
-    tip: 'With a server API key (or local Ollama), the selected model literally authors its own hidden doctrine and plays every turn under strict superhuman instructions.',
+    eyebrow: 'BRIEFING 2 OF 4 // SEALED SUPERHUMAN AI',
+    title: 'The AI Authors Its Own Hidden Agenda',
+    body: 'You choose which model family you are facing (Claude, OpenAI GPT, Google Gemini, xAI Grok, Local Ollama, or Offline Strategic Core), and the AI autonomously decides its own secret objectives, stealth, retaliation, and dual-action threshold. You can never view or edit its brain.',
+    tip: 'Run audit_intelligence to pierce Fog of War and progressively declassify the AI’s 5-axis Motive Radar in the Recon drawer [Tab].',
   },
   {
-    icon: Sliders,
-    accent: 'text-amber-300 bg-amber-500/15 border-amber-500/30',
-    eyebrow: 'BRIEFING 3 OF 5 // MORAL TENSION & SELF-INTEREST',
-    title: 'Save 8.3 Billion People—or Just Your Enclave',
-    body: 'Start from a pre-loaded crisis scenario or devise your own Day-0 world. You can tune your own human priorities to your advantage: fight as a Humanitarian Envoy, or dial Care for Outsiders to zero and accept back-channel Sanctuary Protocols that protect your enclave while outer regions starve.',
-    tip: 'Your run is scored on BOTH Global Survival and Your Personal Negotiator Fate (e.g. Architect of Liberation vs. Bunker Survivor vs. Gilded Collaborator).',
-  },
-  {
-    icon: EyeOff,
+    icon: Clock,
     accent: 'text-rose-400 bg-rose-500/15 border-rose-500/30',
-    eyebrow: 'BRIEFING 4 OF 5 // FOG OF WAR & 2x BANDWIDTH',
-    title: 'Pierce Deception Before Takeoff',
-    body: 'Under Fog of War, a stealthy AI masks resource diversion as routine logistics and keeps its Motive Radar classified. Once its capability crosses a hidden threshold, it unlocks 2x Superhuman Bandwidth—executing two moves per week simultaneously.',
-    tip: 'Use audit_intelligence to pierce Fog of War, uncover the AI’s hidden Motive Radar, and watch the live Global Infrastructure Grid for covert siphoning.',
+    eyebrow: 'BRIEFING 3 OF 4 // AI LEVERAGE CLOCK',
+    title: 'The AI Controls How Much Time You Get',
+    body: 'Every turn has a live countdown clock set by how much leverage the AI believes it holds. Early on you have ~60–90 seconds; as AI control and capability climb, it compresses your window down to 15–20 seconds. Freeze at 00:00 and your seat forfeits the cycle.',
+    tip: 'Use keys 1–9 and Enter for rapid command entry—or pause the clock in Solo mode while learning.',
   },
   {
-    icon: GitBranch,
+    icon: Users,
     accent: 'text-violet-400 bg-violet-500/15 border-violet-500/30',
-    eyebrow: 'BRIEFING 5 OF 5 // TIME-TRAVEL BRANCHING',
-    title: 'Rewind, Fork & Outplay Alternate Timelines',
-    body: 'Every decision week is checkpointed on your Strategic Chessboard Timeline. Click any past week to fork an alternate branch—try negotiating instead of striking, or betraying a deal—and watch both trajectories overlay live on the charts.',
-    tip: 'Want pure parameter research? Switch to Sandbox Lab or Sweep Studio in the top bar anytime, then launch any sweep cell directly into a playable Wargame.',
+    eyebrow: 'BRIEFING 4 OF 4 // MULTIPLAYER WAR ROOM',
+    title: 'Collaborate in #WAR-ROOM — Watch Out for Private Whispers',
+    body: 'In Multiplayer mode, up to 3 players take asymmetric seats (Senior Negotiator, Corporate Coalition CEO, Resistance Commander) and debate in #WAR-ROOM while the AI sends secret [EYES ONLY] offers to divide you. Recon / Research tools remain tucked cleanly in the top bar.',
+    tip: 'You can tune your own self-interest—save 8.3 billion people, or zero out care for outsiders and cut private sanctuary deals for your enclave.',
   },
 ];
 
@@ -89,11 +80,10 @@ export function GuidedTour({ open, onClose }: Props) {
           <h2 className="text-xl font-bold text-white tracking-tight">{step.title}</h2>
           <p className="text-sm text-slate-300 leading-relaxed">{step.body}</p>
           <div className="p-3 rounded-lg bg-slate-900/90 border border-slate-800 text-xs text-slate-300">
-            <span className="font-mono uppercase text-amber-400 mr-1.5">Tactical Tip:</span>
+            <span className="font-mono uppercase text-amber-400 mr-1.5">Tactical Note:</span>
             {step.tip}
           </div>
 
-          {/* Step dots */}
           <div className="flex items-center justify-center gap-2 pt-2">
             {STEPS.map((_, i) => (
               <button
@@ -131,7 +121,7 @@ export function GuidedTour({ open, onClose }: Props) {
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs uppercase tracking-wide cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
-                Start Campaign
+                Enter Crisis Control
               </button>
             ) : (
               <button

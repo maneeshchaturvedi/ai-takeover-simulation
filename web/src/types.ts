@@ -53,6 +53,12 @@ export interface ModelFamilySpec {
   key_configured: boolean;
 }
 
+export interface SeatMeta {
+  title: string;
+  bloc: string;
+  role: string;
+}
+
 export interface SchemaPayload {
   version: string;
   params: ParamInfo[];
@@ -60,6 +66,7 @@ export interface SchemaPayload {
   outcomes: OutcomeSpec[];
   shocks: ShockSpec[];
   models: ModelFamilySpec[];
+  seats?: Record<string, SeatMeta>;
   adversary_presets: Record<string, PresetSpec>;
   mandate_presets: Record<string, PresetSpec>;
   scenarios: ScenarioSpec[];
@@ -200,6 +207,13 @@ export interface TimelineTurn {
   deltas: Record<string, number>;
 }
 
+export interface AIDeadline {
+  seconds: number;
+  ai_leverage: number;
+  urgency: 'moderate' | 'high' | 'critical';
+  reason: string;
+}
+
 export interface SessionPayload {
   session_id: string;
   human_actor: string;
@@ -215,6 +229,8 @@ export interface SessionPayload {
   finished: boolean;
   dual_action_online: boolean;
   dual_action_threshold: number | null;
+  deadline: AIDeadline;
+  seat_whispers?: Record<string, Communique>;
   state: Record<string, number>;
   fog: FogView;
   ai_doctrine: AIDoctrineView;
@@ -280,4 +296,41 @@ export interface SavedRunItem {
   id: string;
   has_report: boolean;
   summary: Record<string, unknown>;
+}
+
+export interface RoomPlayer {
+  id: string;
+  name: string;
+  seat: string | null;
+  connected: boolean;
+}
+
+export interface RoomChatMsg {
+  id: string;
+  ts: number;
+  day: number;
+  sender_name: string;
+  seat: string | null;
+  kind: 'chat' | 'system' | 'consequence';
+  text: string;
+}
+
+export interface RoomView {
+  code: string;
+  status: 'lobby' | 'playing' | 'finished';
+  timed: boolean;
+  host_id: string;
+  is_host: boolean;
+  server_now: number;
+  deadline_epoch: number | null;
+  seats_meta: Record<string, SeatMeta>;
+  players: RoomPlayer[];
+  locked_seats: string[];
+  my_player_id: string | null;
+  my_seat: string | null;
+  my_action_menu: ActionSpec[];
+  my_order: { action: string; deal_response: string; note: string } | null;
+  my_whisper: Communique | null;
+  chat: RoomChatMsg[];
+  session: SessionPayload;
 }

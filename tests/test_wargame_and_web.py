@@ -246,3 +246,88 @@ def test_fastapi_endpoints_end_to_end():
     rep = client.get(f"/api/sessions/{sid}/export/report")
     assert rep.status_code == 200
     assert "<!doctype html>" in rep.text.lower()
+
+
+def test_ai_deadline_compresses_as_ai_leverage_rises():
+    from takeover_sim.diplomacy import compute_ai_deadline
+
+    low_cfg = make_config("world.ai_control=0.25", "world.negotiator_leverage=0.85")
+    high_cfg = make_config(
+        "world.ai_control=0.95", "world.negotiator_leverage=0.10", "world.ai_capability=4.0"
+    )
+    low_dl = compute_ai_deadline(initial_state(low_cfg), low_cfg)
+    high_dl = compute_ai_deadline(initial_state(high_cfg), high_cfg)
+    assert low_dl["seconds"] > high_dl["seconds"]
+    assert high_dl["seconds"] <= 30
+
+
+def test_multiplayer_room_chat_whispers_and_simultaneous_secret_orders():
+    client = TestClient(create_app())
+
+    created = client.post(
+        "/api/rooms",
+        json={
+            "host_name": "Alice",
+            "host_seat": "governments",
+            "scenario_id": "baseline",
+            "model_family": "claude",
+            "days": 28,
+            "seed": 5,
+            "timed": True,
+        },
+    )
+    assert created.status_code == 200
+    c_data = created.json()
+    code = c_data["code"]
+    p1 = c_data["player_id"]
+
+    joined = client.post(
+        f"/api/rooms/{code}/join",
+        json={"player_name": "Bob", "seat": "corporations"},
+    )
+    assert joined.status_code == 200
+    p2 = joined.json()["player_id"]
+
+    # Host starts the crisis
+    started = client.post(f"/api/rooms/{code}/start", json={"player_id": p1})
+    assert started.status_code == 200
+    assert started.json()["status"] == "playing"
+    assert started.json()["deadline_epoch"] is not None
+
+    # Each seat receives its own private [EYES ONLY] whisper
+    v1 = client.get(f"/api/rooms/{code}", params={"player_id": p1}).json()
+    v2 = client.get(f"/api/rooms/{code}", params={"player_id": p2}).json()
+    assert v1["my_whisper"]["meta"]["target_seat"] == "governments"
+    assert v2["my_whisper"]["meta"]["target_seat"] == "corporations"
+    assert v1["my_whisper"]["body"] != v2["my_whisper"]["body"]
+
+    # Shared #WAR-ROOM chat
+    ch = client.post(f"/api/rooms/{code}/chat", json={"player_id": p1, "text": "Hold the line!"})
+    assert ch.status_code == 200
+    assert any("Hold the line!" in m["text"] for m in ch.json()["chat"])
+
+    # Player 1 locks secret order: turn does NOT resolve yet, and Player 2 cannot see Player 1's action
+    o1 = client.post(
+        f"/api/rooms/{code}/order",
+        json={
+            "player_id": p1,
+            "action": "audit_intelligence",
+            "deal_response": "ignore",
+            "note": "",
+        },
+    )
+    assert o1.status_code == 200
+    assert o1.json()["session"]["day"] == 0
+    assert o1.json()["locked_seats"] == ["governments"]
+    v2_mid = client.get(f"/api/rooms/{code}", params={"player_id": p2}).json()
+    assert v2_mid["my_order"] is None
+    assert v2_mid["locked_seats"] == ["governments"]
+
+    # Player 2 locks secret order: turn resolves immediately!
+    o2 = client.post(
+        f"/api/rooms/{code}/order",
+        json={"player_id": p2, "action": "withhold_supply", "deal_response": "ignore", "note": ""},
+    )
+    assert o2.status_code == 200
+    assert o2.json()["session"]["day"] == 7
+    assert o2.json()["locked_seats"] == []

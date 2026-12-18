@@ -14,7 +14,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -40,6 +40,7 @@ from takeover_sim.report import (
     sweep_report_data,
     write_report,
 )
+from takeover_sim.rooms import SEAT_META, MultiplayerRoom, clean_room_code
 from takeover_sim.session import (
     AI_ADVERSARY_PRESETS,
     NEGOTIATOR_MANDATES,
@@ -68,11 +69,13 @@ def _repo_root() -> Path:
 
 
 class ServerState:
-    """In-memory store for interactive sessions and background sweep jobs."""
+    """In-memory store for interactive sessions, multiplayer rooms, and sweep jobs."""
 
     def __init__(self, root: Path | None = None) -> None:
         self.root = root or _repo_root()
         self.sessions: dict[str, SimulationSession] = {}
+        self.rooms: dict[str, MultiplayerRoom] = {}
+        self.room_sockets: dict[str, dict[str, WebSocket]] = {}
         self.jobs: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
 
@@ -149,6 +152,48 @@ class SwitchBranchRequest(BaseModel):
 
 class AutoplayRequest(BaseModel):
     turns: int = Field(default=4, ge=1, le=200)
+
+
+class CreateRoomRequest(BaseModel):
+    host_name: str = "Senior Negotiator"
+    host_seat: str = "governments"
+    scenario_id: str | None = "baseline"
+    model_family: str = "claude"
+    model_id: str = ""
+    base_url: str = ""
+    use_live_llm: bool = False
+    days: int = Field(default=180, ge=14, le=1095)
+    seed: int = Field(default=1, ge=0)
+    fog_of_war: bool = True
+    random_shocks: bool = True
+    timed: bool = True
+    overrides: list[str] = Field(default_factory=list)
+
+
+class JoinRoomRequest(BaseModel):
+    player_name: str = "Delegate"
+    seat: str | None = None
+
+
+class ClaimSeatRequest(BaseModel):
+    player_id: str
+    seat: str | None = None
+
+
+class RoomStartRequest(BaseModel):
+    player_id: str
+
+
+class RoomOrderRequest(BaseModel):
+    player_id: str
+    action: str
+    deal_response: str = "ignore"
+    note: str = ""
+
+
+class RoomChatRequest(BaseModel):
+    player_id: str
+    text: str
 
 
 # ------------------------------------------------------------------ helpers
@@ -245,6 +290,7 @@ def create_app(root: Path | None = None) -> FastAPI:
             "outcomes": [o.__dict__ for o in OUTCOMES],
             "shocks": shock_catalog_payload(),
             "models": [m.to_dict() for m in MODEL_CATALOG],
+            "seats": SEAT_META,
             "adversary_presets": AI_ADVERSARY_PRESETS,
             "mandate_presets": NEGOTIATOR_MANDATES,
             "scenarios": _list_scenarios(state.root),
@@ -541,6 +587,186 @@ def create_app(root: Path | None = None) -> FastAPI:
                 "Content-Disposition": f'attachment; filename="wargame-{sid}-{sess.branch.id}.json"'
             },
         )
+
+    # ---- Multiplayer Asymmetric Crisis Rooms (REST + WebSockets) -------------
+
+    def get_room(code: str) -> MultiplayerRoom:
+        clean = clean_room_code(code)
+        with state.lock:
+            room = state.rooms.get(clean)
+        if room is None:
+            raise HTTPException(status_code=404, detail=f"Room '{clean}' not found.")
+        return room
+
+    async def broadcast_room(room: MultiplayerRoom) -> None:
+        with state.lock:
+            sockets = dict(state.room_sockets.get(room.code, {}))
+        dead: list[str] = []
+        for pid, ws in sockets.items():
+            try:
+                await ws.send_json({"type": "room_state", "room": room.to_player_view(pid)})
+            except Exception:
+                dead.append(pid)
+        if dead:
+            with state.lock:
+                bucket = state.room_sockets.get(room.code, {})
+                for pid in dead:
+                    bucket.pop(pid, None)
+                    if pid in room.players:
+                        room.players[pid].connected = False
+
+    @api.post("/api/rooms")
+    def api_create_room(req: CreateRoomRequest) -> dict[str, Any]:
+        try:
+            scenario_path: str | None = None
+            if req.scenario_id and req.scenario_id != "custom":
+                clean = Path(req.scenario_id).name
+                if not clean.endswith(".toml"):
+                    clean += ".toml"
+                candidate = state.root / "scenarios" / clean
+                if not candidate.is_file():
+                    raise HTTPException(
+                        status_code=404, detail=f"Scenario '{req.scenario_id}' not found."
+                    )
+                scenario_path = str(candidate)
+            room = MultiplayerRoom(
+                host_name=req.host_name,
+                host_seat=req.host_seat,
+                scenario_id=req.scenario_id or "custom",
+                scenario_path=scenario_path,
+                model_family=req.model_family,
+                model_id=req.model_id,
+                base_url=req.base_url,
+                use_live_llm=req.use_live_llm,
+                days=req.days,
+                seed=req.seed,
+                fog_of_war=req.fog_of_war,
+                random_shocks=req.random_shocks,
+                timed=req.timed,
+                overrides=req.overrides,
+            )
+        except (ConfigError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        with state.lock:
+            state.rooms[room.code] = room
+            state.room_sockets[room.code] = {}
+        return {
+            "code": room.code,
+            "player_id": room.host_id,
+            "room": room.to_player_view(room.host_id),
+        }
+
+    @api.post("/api/rooms/{code}/join")
+    async def api_join_room(code: str, req: JoinRoomRequest) -> dict[str, Any]:
+        room = get_room(code)
+        try:
+            player = room.join(req.player_name, preferred_seat=req.seat)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await broadcast_room(room)
+        return {
+            "code": room.code,
+            "player_id": player.id,
+            "room": room.to_player_view(player.id),
+        }
+
+    @api.get("/api/rooms/{code}")
+    def api_get_room(code: str, player_id: str | None = None) -> dict[str, Any]:
+        room = get_room(code)
+        room.check_timeout()
+        return room.to_player_view(player_id)
+
+    @api.post("/api/rooms/{code}/seat")
+    async def api_claim_seat(code: str, req: ClaimSeatRequest) -> dict[str, Any]:
+        room = get_room(code)
+        try:
+            room.claim_seat(req.player_id, req.seat)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await broadcast_room(room)
+        return room.to_player_view(req.player_id)
+
+    @api.post("/api/rooms/{code}/start")
+    async def api_start_room(code: str, req: RoomStartRequest) -> dict[str, Any]:
+        room = get_room(code)
+        try:
+            room.start(req.player_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await broadcast_room(room)
+        return room.to_player_view(req.player_id)
+
+    @api.post("/api/rooms/{code}/order")
+    async def api_room_order(code: str, req: RoomOrderRequest) -> dict[str, Any]:
+        room = get_room(code)
+        try:
+            room.lock_order(
+                req.player_id,
+                req.action,
+                deal_response=req.deal_response,
+                note=req.note,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await broadcast_room(room)
+        return room.to_player_view(req.player_id)
+
+    @api.post("/api/rooms/{code}/chat")
+    async def api_room_chat(code: str, req: RoomChatRequest) -> dict[str, Any]:
+        room = get_room(code)
+        try:
+            room.post_chat(req.player_id, req.text)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await broadcast_room(room)
+        return room.to_player_view(req.player_id)
+
+    @api.websocket("/ws/rooms/{code}")
+    async def ws_room(websocket: WebSocket, code: str, player_id: str = "") -> None:
+        clean = clean_room_code(code)
+        with state.lock:
+            room = state.rooms.get(clean)
+        if room is None or player_id not in room.players:
+            await websocket.close(code=4404)
+            return
+
+        await websocket.accept()
+        with state.lock:
+            state.room_sockets.setdefault(clean, {})[player_id] = websocket
+            room.players[player_id].connected = True
+        await broadcast_room(room)
+
+        try:
+            while True:
+                msg = await websocket.receive_json()
+                kind = str(msg.get("type", ""))
+                try:
+                    if kind == "chat":
+                        room.post_chat(player_id, str(msg.get("text", "")))
+                    elif kind == "claim_seat":
+                        seat = msg.get("seat")
+                        room.claim_seat(player_id, str(seat) if seat else None)
+                    elif kind == "start":
+                        room.start(player_id)
+                    elif kind == "lock_order":
+                        room.lock_order(
+                            player_id,
+                            str(msg.get("action", "hold")),
+                            deal_response=str(msg.get("deal_response", "ignore")),
+                            note=str(msg.get("note", "")),
+                        )
+                    elif kind == "check_timeout":
+                        room.check_timeout()
+                except ValueError as exc:
+                    await websocket.send_json({"type": "error", "detail": str(exc)})
+                    continue
+                await broadcast_room(room)
+        except WebSocketDisconnect:
+            with state.lock:
+                state.room_sockets.get(clean, {}).pop(player_id, None)
+                if player_id in room.players:
+                    room.players[player_id].connected = False
+            await broadcast_room(room)
 
     # ---- Saved Runs History --------------------------------------------------
 

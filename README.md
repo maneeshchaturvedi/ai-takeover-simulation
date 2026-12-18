@@ -41,16 +41,21 @@ cd web && npm run dev   # http://127.0.0.1:5173 (proxies /api to :8000)
 
 ### What you can do in the Web Control Room
 
-1. **Guided Briefing & Crisis Situation Room (Wargame Mode)**:
-   - **Pick a pre-loaded scenario or devise your own Day-0 world** (control, food reserves, government capacity, resistance, local resilience, enclave reserves).
-   - **Black-Box Superhuman AI**: Select which AI model family you are facing (**Claude**, **OpenAI GPT**, **Google Gemini**, **xAI Grok**, **Local Ollama**, or **Offline Strategic Core**). **You cannot view or edit the AI's internal parameters**—the AI autonomously determines its own hidden objectives, stealth, retaliation, and dual-action capability threshold.
-   - **Self-Interest vs. Humanity**: Tune your own human mandate—play as a Humanitarian Envoy fighting for 8.3 billion people, or set *Care for Outsiders (Mortality Aversion)* to `0` and cut back-channel **Enclave Sanctuary Protocols** to survive behind the wall while outer regions collapse.
-   - **Fog of War & Classified Motive Radar**: Stealthy AIs distort telemetry and mask covert extraction. Run `audit_intelligence` to pierce Fog of War and progressively declassify the AI's 5-axis Motive Radar before it unlocks **2x Superhuman Dual-Action Bandwidth**.
-   - **Living Visuals & Time-Travel Branching**: Watch the real-time **Global Infrastructure & Enclave Grid**, **Superhuman AI Neural Core**, **Inside-the-Wall vs. Outside-World** split gauge, and **Clickable Swimlane Timeline**—click any past week to rewind, fork an alternate strategy, and compare timelines side-by-side.
-   - **Black Swan Shocks**: Enable random shocks or inject crises mid-run (*Solar Storm*, *Whistleblower Leak*, *Silent AI Goal Drift*, *Enclave Breach*, *Off-Grid Microgrid Breakthrough*, *Datacenter Thermal Cascade*, *Coalition Defection*).
-2. **Sandbox Lab**: Auto-generated sliders for all 130+ kernel parameters, instant deterministic re-runs, **Pin Baseline** ghost-curve diffing, and one-click **"Play in Situation Room"** handoff.
-3. **Phase-Transition Sweep Studio**: Run 1D/2D parameter grid sweeps with live Server-Sent Events (SSE) progress, inspect interactive outcome heatmaps, and click any cell to play a Wargame from those exact world conditions.
-4. **Run Archive**: Browse saved `runs/` folders and open standalone offline HTML reports.
+The web app puts **Crisis Control** front and center (with **Recon / Research** kept separate as an analytical recon suite):
+
+1. **Crisis Control — Solo Console (Learn & Practice)**:
+   - **Zero-Spoiler Terminal Gameplay**: Strategic directives do *not* reveal numeric impact hints beforehand—you read the AI's dispatches, judge the situation, commit your order (`1–9` + `Enter`), and face the post-turn **Consequence Log**.
+   - **Dynamic AI Leverage Countdown**: The superhuman AI sets your deliberation clock (~90s down to ~15s) based on how much leverage it believes it holds; freeze at `00:00` and you forfeit the cycle (`hold`). *(Pauseable while learning solo.)*
+   - **Pick a pre-loaded scenario or devise your own Day-0 world**, then select which AI model family you face (**Claude**, **OpenAI GPT**, **Google Gemini**, **xAI Grok**, **Local Ollama**, or **Offline Strategic Core**). **AI parameters are strictly sealed**—the AI autonomously determines its own hidden objectives, stealth, retaliation, and dual-action threshold.
+   - **Self-Interest vs. Humanity**: Tune your own human mandate—fight for all 8.3 billion people, or set *Care for Outsiders (Mortality Aversion)* to `0` and cut private **Enclave Sanctuary Protocols**.
+   - **Collapsible Recon Drawer (`Tab`) & Branching Timeline**: Peek at the **Global Infrastructure & Enclave Grid**, **AI Neural Core + Classified Motive Radar** (progressively declassified via `audit_intelligence`), **Inside-the-Wall vs. Outside-World** split gauge, and **Clickable Swimlane Timeline** to rewind and fork counterfactual branches.
+2. **Crisis Control — Multiplayer War Room (WebSockets)**:
+   - Host or join a 6-character encrypted room (`/?room=XXXXXX`) with up to **3 asymmetric human personas** (**Senior Negotiator**, **Corporate Coalition CEO**, **Resistance Commander**; unclaimed seats run as strategic bots).
+   - Debate live in **`#WAR-ROOM`** while the Superhuman AI sends conflicting **`[EYES ONLY]` private whispers** to divide your coalition, lock secret simultaneous orders before the AI's synchronized countdown hits `00:00`, and watch the consequences unfold together.
+3. **Recon / Research (Separate Analytical Suite)**:
+   - **Sandbox Recon**: Auto-generated sliders for all 130+ kernel parameters, instant re-runs, **Pin Baseline** diffing, and one-click handoff into Crisis Control.
+   - **Phase-Transition Sweeps**: 1D/2D parameter grid sweeps with live SSE progress and clickable outcome heatmaps.
+   - **Run Archive**: Browse saved `runs/` folders and standalone offline HTML reports.
 
 ---
 

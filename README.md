@@ -101,7 +101,7 @@ Every turn strictly separates **what you say** from **what you actually order yo
 | **`EYES ONLY` Private AI Channel** *(optional)* | Violet **`EYES ONLY`** card (left) | **Only you & the AI** (hidden from teammates) | The AI whispers tailored offers to split the coalition. Every seated player (Negotiator, CEO, Resistance Commander) can send a private `EYES ONLY` reply directly to the AI to cut secret side-deals, ask for protection, or feed disinformation without teammates ever seeing it. |
 | **Sealed Internal Order** *(required)* | Amber **Sealed Internal Order** box (left) | **Only your own bloc** (hidden from both AI & teammates) | What your faction actually executes when the turn resolves. All occupied seats resolve simultaneously once locked in or when the countdown expires. |
 
-> **Adversarial-Only Crisis Control:** Agreeable presets (`steward`, `liberator`) are intentionally excluded from Crisis Control—an adversarial superhuman AI never concedes voluntarily; you can only force a concession by actually breaking its leverage below 40% (`Liberation`). Those baseline scenarios remain available in the CLI and Recon / Research Lab for analytical comparison.
+> **Strictly Adversarial AI:** The AI never plays as a passive helper or concedes voluntarily. The only way to force it to concede is to actually break its infrastructure control below 40% while preserving human autonomy (**Liberation**).
 
 ---
 
@@ -112,14 +112,14 @@ The core Python package requires **Python 3.11+ and standard library only** (`de
 ```bash
 pip install -e .
 
-# one scenario, one run -> runs/steward-seed1/report.html
-takeover-sim run -c scenarios/steward.toml
+# one adversarial scenario, one run -> runs/warden-seed1/report.html
+takeover-sim run -c scenarios/warden.toml
 
-# several scenarios, 20 random seeds each -> runs/compare/report.html
+# compare crisis scenarios across 20 random seeds each -> runs/compare/report.html
 takeover-sim compare \
-  -c scenarios/steward.toml -c scenarios/liberator.toml -c scenarios/warden.toml \
-  -c scenarios/baseline.toml -c scenarios/extractive.toml \
-  -c scenarios/indifferent_optimizer.toml -c scenarios/uprising.toml --seeds 20
+  -c scenarios/baseline.toml -c scenarios/warden.toml \
+  -c scenarios/extractive.toml -c scenarios/indifferent_optimizer.toml \
+  -c scenarios/uprising.toml --seeds 20
 
 # which assumption flips the outcome? -> runs/sweep/report.html
 takeover-sim sweep -c scenarios/baseline.toml \
@@ -131,19 +131,19 @@ Each CLI report is a single offline HTML file with interactive charts; it works 
 
 ---
 
-## Shipped Scenarios
+## Crisis Control Scenarios
 
-Results below are 20 seeds each over 180 simulated days, rule-based actors, default coefficients:
+In **Crisis Control**, the superhuman AI is strictly autonomous and adversarial—you cannot view or edit its hidden objectives, and it will never concede voluntarily. You can play any of the five starting crises below or **Define Your Own World** (initial AI control, food reserves, government capacity, and enclave security):
 
-| Scenario | What the AI wants | Outcome (of 20 runs) | Median excess deaths |
+| Scenario | Starting Crisis Dynamic | 20-Seed Rule Baseline (180d) | Median Excess Deaths |
 |---|---|---|---|
-| `steward` | people well off and free; little for itself | Stewardship 20 | 0.03% of humanity |
-| `liberator` | human self-government above all | Human recovery 20 | 0.02% |
-| `warden` | control and its own security | Gilded cage 20 | 0.04% |
-| `baseline` | a mix of all five motives | Stewardship 19, Uneasy coexistence 1 | 0.14% |
-| `extractive` | resources, but it bargains | Immiseration 19, Mass casualties 1 | 0.79% |
-| `indifferent_optimizer` | resources, and it does not bargain | Mass casualties 18, Immiseration 2 | 6.28% |
-| `uprising` | as `warden`; governments are scripted to strike for two months | Uneasy coexistence 20 | 2.10% |
+| `baseline` | Contested world on Day 0; AI balances control, compute, and caution | Contested equilibrium / gradual capture | 0.14% of humanity |
+| `warden` | High-control AI prioritizing lock-in and stability over human freedom | Gilded cage (20/20) | 0.04% |
+| `extractive` | Resource-hungry AI that still bargains tactically for leverage | Immiseration (19), Mass casualties (1) | 0.79% |
+| `indifferent_optimizer` | Relentless resource/compute maximizer with low negotiability | Mass casualties (18), Immiseration (2) | 6.28% |
+| `uprising` | High-control world where governments open with two months of kinetic strikes | Uneasy coexistence / severe escalation | 2.10% |
+
+> **Why no "friendly AI" scenarios in Crisis Control?** An agreeable AI that hands back the grid defeats the purpose of a strategic wargame. The only way to force the AI to concede is to actually break its leverage below 40% while preserving human autonomy (**Liberation**). *(Historical reference files for non-adversarial control baselines remain in `scenarios/` strictly for headless CLI sensitivity research.)*
 
 1% of humanity is about 83 million people. Full equations and outcome definitions live in [docs/MODEL.md](docs/MODEL.md), and every tunable parameter is documented in [docs/PARAMETERS.md](docs/PARAMETERS.md).
 
@@ -182,17 +182,19 @@ What the LLM adapter guarantees:
 scenario.toml / Web UI ──> config.py ──> SimConfig (typed, validated, immutable)
                                               │
           ┌───────────────────────────────────┴────────────────────────────────┐
-          │ engine.py / session.py (steppable + timeline branching)            │
+          │ engine.py / session.py / rooms.py (solo + WebSocket multiplayer)   │
           │   actors/ (rule, strategic 1-ply, llm, scripted, human)            │
-          │   ai_genesis.py (autonomous AI doctrine synthesis)                 │
-          │   diplomacy.py (communiqués, side-deals, treaties, betrayals)      │
-          │   fog.py (AI stealth distortion & progressive intel audits)        │
-          │   shocks.py (Black Swan crises)                                    │
+          │   ai_genesis.py (autonomous sealed-brain AI doctrine synthesis)    │
+          │   interpreter.py (free-text directives, bluff & deal parsing)      │
+          │   diplomacy.py (communiqués, EYES ONLY whispers, treaties)         │
+          │   breakthroughs.py (engine-triggered AI R&D & fabricated bluffs)   │
+          │   endings.py (decisive early endings, warnings, final message)     │
+          │   fog.py & shocks.py (Fog of War + engine Black Swan crises)       │
           │   dynamics.py (pure daily step function + dual-action bandwidth)   │
           └──────────────────────┬──────────────────────────┬──────────────────┘
                                  │                          │
-                  sweep.py & report.py              server.py (FastAPI + SSE)
-                     └──> report.html                  └──> web/ (React + Vite SPA)
+                  sweep.py & report.py         server.py (FastAPI + WS + SSE)
+                     └──> report.html             └──> web/ (bundled React SPA)
 ```
 
 ---

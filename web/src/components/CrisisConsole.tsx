@@ -106,7 +106,9 @@ export function CrisisConsole({
   const [endingPopupOpen, setEndingPopupOpen] = useState<boolean>(false);
 
   const timeoutFiredRef = useRef(false);
-  const playableScenarios = schema.scenarios.filter((s) => s.id !== 'llm_example');
+  const playableScenarios = schema.scenarios.filter(
+    (s) => !['llm_example', 'steward', 'liberator'].includes(s.id),
+  );
 
   const syncSession = useCallback((s: SessionPayload) => {
     setSession(s);

@@ -225,7 +225,9 @@ export function MultiplayerConsole({ schema, initialRoomCode, onBackToSolo }: Pr
 
   // ------------------------------------------------------------------ CLEAN CREATE / JOIN CARD
   if (!room) {
-    const playableScenarios = schema.scenarios.filter((s) => s.id !== 'llm_example');
+    const playableScenarios = schema.scenarios.filter(
+      (s) => !['llm_example', 'steward', 'liberator'].includes(s.id),
+    );
     return (
       <div className="max-w-xl mx-auto py-4 space-y-4">
         <div className="panel p-6 space-y-5 border-cyan-500/35">

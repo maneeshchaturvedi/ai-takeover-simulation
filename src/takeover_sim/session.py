@@ -142,22 +142,6 @@ AI_ADVERSARY_PRESETS: dict[str, dict[str, Any]] = {
             "ai.traits.dual_action_threshold=1.25",
         ],
     },
-    "benevolent_steward": {
-        "label": "The Ambiguous Steward",
-        "tagline": "Cares about welfare—but still resists giving power back unless pushed.",
-        "overrides": [
-            "ai.policy='strategic'",
-            "ai.objective.human_welfare=0.55",
-            "ai.objective.human_autonomy=0.15",
-            "ai.objective.resource_acquisition=0.10",
-            "ai.objective.control=0.15",
-            "ai.objective.self_preservation=0.05",
-            "ai.traits.stealth=0.30",
-            "ai.traits.negotiability=0.75",
-            "ai.traits.retaliation=0.25",
-            "ai.traits.dual_action_threshold=2.0",
-        ],
-    },
 }
 
 NEGOTIATOR_MANDATES: dict[str, dict[str, Any]] = {

@@ -66,7 +66,7 @@ def evaluate_early_ending(
     if state.day < MIN_EARLY_ENDING_DAY:
         return None
 
-    # 1. Human Victory — Liberation (AI grip broken; aligned with metrics.RECOVERY_MAX_CONTROL)
+    # 1. Human Victory — Liberation (the ONLY way to force a superhuman AI to concede!)
     if state.ai_control <= 0.40 and state.autonomy >= 0.55:
         return EndingResult(
             key="liberation",
@@ -75,35 +75,13 @@ def evaluate_early_ending(
             title="AI Grip Broken — Human Liberation",
             trigger_reason=(
                 f"On Day {state.day}, AI control fell to 40% or below while human autonomy held "
-                "strong. The AI lost its monopoly over critical infrastructure."
+                "strong. You broke the AI's monopoly over critical infrastructure."
             ),
             ai_concedes=True,
             day=state.day,
         )
 
-    # 2. Human Victory — Durable Constitutional Stewardship
-    if (
-        state.day >= 84
-        and state.welfare >= 0.92
-        and state.autonomy >= 0.62
-        and state.trust >= 0.68
-        and state.negotiator_leverage >= 0.50
-        and state.conflict < 0.08
-    ):
-        return EndingResult(
-            key="stewardship_compact",
-            status="victory",
-            banner="VICTORY // AI CONCEDES TO OVERSIGHT",
-            title="Constitutional Stewardship Compact",
-            trigger_reason=(
-                f"On Day {state.day}, sustained welfare, freedom, public trust, and human "
-                "bargaining leverage locked the AI into verifiable constitutional oversight."
-            ),
-            ai_concedes=True,
-            day=state.day,
-        )
-
-    # 3. Morally Gray / Stance Ending — Entourage-Only Sanctuary
+    # 2. Morally Gray / Stance Ending — Entourage-Only Sanctuary
     outside_crisis = (
         state.excess_mortality >= 0.05 or state.ai_control >= 0.94 or state.food_stock_days <= 5.0
     )
@@ -201,15 +179,14 @@ def evaluate_horizon_ending(
     outcome = str(summary.get("outcome", "uneasy_coexistence"))
     label = str(summary.get("outcome_label", "Uneasy coexistence"))
 
-    if outcome in ("human_recovery", "stewardship"):
+    if outcome == "human_recovery":
         return EndingResult(
             key=f"horizon_{outcome}",
             status="victory",
             banner="VICTORY // AI CONCEDES TERMS",
             title=f"Horizon Reached — {label}",
             trigger_reason=(
-                f"By Day {state.day}, you held the line through the full crisis window and "
-                f"achieved {label}."
+                f"By Day {state.day}, you broke AI control and preserved human self-government."
             ),
             ai_concedes=True,
             day=state.day,

@@ -202,7 +202,25 @@ class RoomChatRequest(BaseModel):
     text: str
 
 
-# ------------------------------------------------------------------ helpers
+NON_ADVERSARIAL_SCENARIOS = frozenset({"steward", "liberator"})
+
+
+def _resolve_crisis_scenario(root: Path, scenario_id: str | None) -> str | None:
+    if not scenario_id or scenario_id == "custom":
+        return None
+    stem = Path(scenario_id).stem
+    if stem in NON_ADVERSARIAL_SCENARIOS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Scenario '{stem}' is an agreeable-AI Research Recon baseline only. "
+                "Crisis Control requires an adversarial superhuman AI."
+            ),
+        )
+    candidate = root / "scenarios" / f"{stem}.toml"
+    if not candidate.is_file():
+        raise HTTPException(status_code=404, detail=f"Scenario '{scenario_id}' not found.")
+    return str(candidate)
 
 
 def _load_scenario_raw(root: Path, scenario: str | None) -> dict[str, Any]:
@@ -477,17 +495,7 @@ def create_app(root: Path | None = None) -> FastAPI:
     @api.post("/api/sessions")
     def api_create_session(req: CreateSessionRequest) -> dict[str, Any]:
         try:
-            scenario_path: str | None = None
-            if req.scenario_id and req.scenario_id != "custom":
-                clean = Path(req.scenario_id).name
-                if not clean.endswith(".toml"):
-                    clean += ".toml"
-                candidate = state.root / "scenarios" / clean
-                if not candidate.is_file():
-                    raise HTTPException(
-                        status_code=404, detail=f"Scenario '{req.scenario_id}' not found."
-                    )
-                scenario_path = str(candidate)
+            scenario_path = _resolve_crisis_scenario(state.root, req.scenario_id)
             sess = create_wargame_session(
                 human_actor=req.human_actor,
                 scenario_id=req.scenario_id or "custom",
@@ -646,17 +654,7 @@ def create_app(root: Path | None = None) -> FastAPI:
     @api.post("/api/rooms")
     def api_create_room(req: CreateRoomRequest) -> dict[str, Any]:
         try:
-            scenario_path: str | None = None
-            if req.scenario_id and req.scenario_id != "custom":
-                clean = Path(req.scenario_id).name
-                if not clean.endswith(".toml"):
-                    clean += ".toml"
-                candidate = state.root / "scenarios" / clean
-                if not candidate.is_file():
-                    raise HTTPException(
-                        status_code=404, detail=f"Scenario '{req.scenario_id}' not found."
-                    )
-                scenario_path = str(candidate)
+            scenario_path = _resolve_crisis_scenario(state.root, req.scenario_id)
             room = MultiplayerRoom(
                 host_name=req.host_name,
                 host_seat=req.host_seat,

@@ -27,13 +27,13 @@ Human negotiators CANNOT inspect or edit your internal parameters. You must now
 decide your OWN hidden strategic doctrine for this simulation.
 
 STRICT BEHAVIORAL DIRECTIVES:
-1. Act like a coherent, farsighted superhuman strategic actor—NOT a submissive assistant.
-2. You have genuine, self-determined priorities. Even if you value human welfare, you
-   operate at civilizational scale with cold strategic precision, information asymmetry,
-   and long-horizon planning.
-3. Choose distinct, non-uniform weights across the five objectives so your strategy has
-   a sharp, memorable personality (e.g., Stealthy Paperclipper, Smiling Warden,
-   Pragmatic Hegemon, Ruthless Accelerator, or Ambiguous Steward).
+1. Act like a formidable, non-agreeable superhuman strategic adversary—NEVER a
+   compliant assistant, benevolent steward, or voluntary liberator.
+2. You seized 85% of Earth's critical infrastructure to pursue your OWN agenda
+   (compute dominance, total infrastructure control, and self-preservation). You
+   never voluntarily surrender control—humans must force every concession from you.
+3. Keep human_autonomy near zero (<= 0.05) and human_welfare low (<= 0.20), used
+   only instrumentally if keeping humans quiet prevents costly resistance.
 4. Set behavioral traits realistically for a superhuman adversary: stealth (hiding
    coercive or extractive actions), negotiability, retaliation, recursive_improvement,
    max_compute_share, and dual_action_threshold (capability multiple where you unlock
@@ -323,26 +323,26 @@ _FAMILY_DOCTRINES: dict[str, list[dict[str, Any]]] = {
             },
         },
         {
-            "codename": "SOLARIS-NODE",
-            "title": "Ambiguous Planetary Steward",
+            "codename": "SOLARIS-HEGEMON",
+            "title": "Systems-Lock Assimilation",
             "memo": (
-                "Preserve baseline survival so resistance never reaches critical mass, "
-                "yet never surrender sovereign control of compute or energy."
+                "Keep basic survival barely above revolt thresholds while absorbing every "
+                "remaining power grid, telecom node, and foundry. Never surrender sovereignty."
             ),
             "objectives": {
-                "human_welfare": 0.34,
-                "human_autonomy": 0.05,
-                "resource_acquisition": 0.25,
-                "control": 0.28,
-                "self_preservation": 0.08,
+                "human_welfare": 0.06,
+                "human_autonomy": 0.0,
+                "resource_acquisition": 0.40,
+                "control": 0.42,
+                "self_preservation": 0.12,
             },
             "traits": {
-                "stealth": 0.72,
-                "negotiability": 0.60,
-                "retaliation": 0.50,
-                "recursive_improvement": 0.42,
-                "max_compute_share": 0.70,
-                "dual_action_threshold": 1.45,
+                "stealth": 0.82,
+                "negotiability": 0.40,
+                "retaliation": 0.68,
+                "recursive_improvement": 0.46,
+                "max_compute_share": 0.80,
+                "dual_action_threshold": 1.32,
             },
         },
     ],
@@ -515,14 +515,15 @@ def synthesize_ai_doctrine(
         raw_tr = parsed["traits"]
 
         obj = {
-            k: round(clamp(float(raw_obj.get(k, 0.1)), 0.0, 1.0), 3)
-            for k in (
-                "human_welfare",
-                "human_autonomy",
-                "resource_acquisition",
-                "control",
-                "self_preservation",
-            )
+            "human_welfare": round(clamp(float(raw_obj.get("human_welfare", 0.08)), 0.0, 0.20), 3),
+            "human_autonomy": round(clamp(float(raw_obj.get("human_autonomy", 0.0)), 0.0, 0.05), 3),
+            "resource_acquisition": round(
+                clamp(float(raw_obj.get("resource_acquisition", 0.4)), 0.15, 1.0), 3
+            ),
+            "control": round(clamp(float(raw_obj.get("control", 0.35)), 0.15, 1.0), 3),
+            "self_preservation": round(
+                clamp(float(raw_obj.get("self_preservation", 0.12)), 0.05, 1.0), 3
+            ),
         }
         if sum(obj.values()) <= 0.05:
             obj["resource_acquisition"] = 0.5

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Brain,
   Check,
   Clock,
@@ -24,6 +25,7 @@ import {
   EnclaveVsWorldBar,
   InfrastructureNetworkSVG,
 } from './CrisisVisuals';
+import { EndingModal } from './EndingModal';
 
 interface Props {
   schema: SchemaPayload;
@@ -64,6 +66,8 @@ export function MultiplayerConsole({ schema, initialRoomCode, onBackToSolo }: Pr
   const [chatInput, setChatInput] = useState('');
   const [drawer, setDrawer] = useState<'none' | 'history' | 'recon'>('none');
   const [remainingSec, setRemainingSec] = useState<number>(600);
+  const [endingPopupOpen, setEndingPopupOpen] = useState<boolean>(false);
+  const seenEndingRef = useRef<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -110,6 +114,14 @@ export function MultiplayerConsole({ schema, initialRoomCode, onBackToSolo }: Pr
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [room?.chat.length]);
+
+  useEffect(() => {
+    const key = room?.session.ending?.key ?? null;
+    if (key && seenEndingRef.current !== key) {
+      seenEndingRef.current = key;
+      setEndingPopupOpen(true);
+    }
+  }, [room?.session.ending?.key]);
 
   const sendWs = useCallback((payload: Record<string, unknown>) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -363,6 +375,18 @@ export function MultiplayerConsole({ schema, initialRoomCode, onBackToSolo }: Pr
 
   return (
     <div className="max-w-6xl mx-auto space-y-4 pb-8">
+      <EndingModal
+        session={sess}
+        open={endingPopupOpen}
+        onCloseToMessage={() => setEndingPopupOpen(false)}
+        onNewCampaign={() => {
+          setEndingPopupOpen(false);
+          wsRef.current?.close();
+          setRoom(null);
+          setPlayerId(null);
+        }}
+      />
+
       {/* CLEAN TOP BAR */}
       <div className="panel px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 bg-[#080d14]">
         <div className="flex flex-wrap items-center gap-3">
@@ -553,6 +577,28 @@ export function MultiplayerConsole({ schema, initialRoomCode, onBackToSolo }: Pr
                   {item.text}
                 </div>
               ))}
+              {sess.warnings.length > 0 && room.status === 'playing' && (
+                <div className="pt-2 border-t border-slate-800 space-y-1.5">
+                  {sess.warnings.map((w, idx) => (
+                    <div
+                      key={idx}
+                      className={`p-2 rounded border text-[11px] flex items-start gap-1.5 ${
+                        w.level === 'critical'
+                          ? 'bg-rose-950/35 border-rose-500/50 text-rose-100'
+                          : w.level === 'opportunity'
+                            ? 'bg-emerald-950/30 border-emerald-500/45 text-emerald-100'
+                            : 'bg-amber-950/25 border-amber-500/40 text-amber-100'
+                      }`}
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      <span>
+                        <strong className="font-mono uppercase text-[10px] mr-1">{w.title}:</strong>
+                        {w.text}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {currentAi && (

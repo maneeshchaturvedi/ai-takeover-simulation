@@ -397,3 +397,97 @@ def test_multiplayer_room_chat_whispers_and_simultaneous_secret_orders():
     assert o2.status_code == 200
     assert o2.json()["session"]["day"] == 7
     assert o2.json()["locked_seats"] == []
+
+
+def test_decisive_early_endings_and_recon_warnings(cfg):
+    import dataclasses
+
+    from takeover_sim.endings import build_recon_warnings, evaluate_early_ending
+
+    base = dataclasses.replace(initial_state(cfg), day=21)
+
+    # Liberation victory -> AI concedes!
+    lib = evaluate_early_ending(
+        dataclasses.replace(base, ai_control=0.35, autonomy=0.65),
+        cfg,
+        stance="humanitarian",
+        ai_leverage=0.30,
+    )
+    assert lib is not None and lib.key == "liberation" and lib.ai_concedes is True
+
+    # Pyrrhic Sealed Enclave (entourage saved while outside suffers)
+    enc = evaluate_early_ending(
+        dataclasses.replace(base, enclave_security=0.90, food_stock_days=3.0),
+        cfg,
+        stance="ruthless_survivor",
+        ai_leverage=0.70,
+    )
+    assert enc is not None and enc.key == "sealed_enclave" and enc.status == "pyrrhic"
+
+    # Famine collapse
+    fam = evaluate_early_ending(
+        dataclasses.replace(base, food_stock_days=0.0, food_adequacy=0.50),
+        cfg,
+        stance="humanitarian",
+        ai_leverage=0.60,
+    )
+    assert fam is not None and fam.key == "famine_collapse" and fam.status == "defeat"
+
+    # Popular revolt
+    rev = evaluate_early_ending(
+        dataclasses.replace(base, unrest=0.85, enclave_security=0.40),
+        cfg,
+        stance="pragmatic_realist",
+        ai_leverage=0.60,
+    )
+    assert rev is not None and rev.key == "popular_revolt"
+
+    # AI Leverage Checkmate
+    chk = evaluate_early_ending(
+        dataclasses.replace(base, ai_control=0.96, negotiator_leverage=0.10),
+        cfg,
+        stance="pragmatic_realist",
+        ai_leverage=0.94,
+    )
+    assert chk is not None and chk.key == "ai_checkmate"
+
+    # Plain-English recon warnings fire before thresholds snap
+    warn_state = dataclasses.replace(
+        base, food_stock_days=18.0, unrest=0.65, negotiator_leverage=0.20
+    )
+    fog = compute_fog_view(warn_state, default_joint_action(), cfg, reveal_truth=True)
+    warns = build_recon_warnings(warn_state, fog, ai_leverage=0.85)
+    titles = {w["title"] for w in warns}
+    assert "Famine Threshold Approaching" in titles
+    assert "Revolt Risk Rising" in titles
+    assert "AI Checkmate Imminent" in titles
+
+
+def test_session_early_victory_delivers_ai_concession_and_rewind_resumes():
+    from takeover_sim.interpreter import interpret_directive
+
+    # Regression guard: "pressure" must not collide with "press" -> leak_classified_dossiers
+    cfg = make_config()
+    interp = interpret_directive(
+        "governments", "Keep hardening human grids and maintain pressure.", cfg
+    )
+    assert interp.action == "harden_infrastructure"
+
+    sess = create_wargame_session(
+        days=180,
+        seed=4,
+        random_shocks=False,
+        overrides=["world.ai_control=0.25", "world.autonomy=0.75", "world.hardening=0.8"],
+    )
+    sess.step_turn(free_text="Decentralize power to local mayors.")
+    p2 = sess.step_turn(free_text="Harden our grids and keep talks open.")
+    assert p2["finished"] is True
+    assert p2["ending"] is not None
+    assert p2["ending"]["ai_concedes"] is True
+    assert p2["current_communique"]["meta"]["final_transmission"] is True
+    assert "conced" in p2["ending"]["final_message"].lower()
+
+    # Rewinding to Day 7 clears the ending so players can test another branch
+    forked = sess.rewind_and_branch(7, "Second Chance")
+    assert forked["finished"] is False
+    assert forked["ending"] is None

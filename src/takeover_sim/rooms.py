@@ -365,11 +365,18 @@ class MultiplayerRoom:
         if self.session.finished:
             self.status = "finished"
             self.deadline_epoch = None
-            self._push_system(
-                f"CAMPAIGN ENDED // Global: {payload['summary']['outcome_label']} · "
-                f"Negotiator Fate: {payload['negotiator_fate']['title']}.",
-                kind="consequence",
-            )
+            ending = payload.get("ending")
+            if ending:
+                self._push_system(
+                    f"{ending['banner']} — {ending['title']}. {ending['trigger_reason']}",
+                    kind="consequence",
+                )
+            else:
+                self._push_system(
+                    f"CAMPAIGN ENDED // Global: {payload['summary']['outcome_label']} · "
+                    f"Negotiator Fate: {payload['negotiator_fate']['title']}.",
+                    kind="consequence",
+                )
         else:
             self._arm_deadline()
 

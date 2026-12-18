@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  Award,
   Brain,
   ChevronLeft,
   ChevronRight,
@@ -29,6 +31,7 @@ import {
   EnclaveVsWorldBar,
   InfrastructureNetworkSVG,
 } from './CrisisVisuals';
+import { EndingModal } from './EndingModal';
 
 interface Props {
   schema: SchemaPayload;
@@ -100,6 +103,7 @@ export function CrisisConsole({
   const [timedMode, setTimedMode] = useState(true);
   const [remainingSec, setRemainingSec] = useState<number>(600);
   const [drawer, setDrawer] = useState<'none' | 'history' | 'recon'>('none');
+  const [endingPopupOpen, setEndingPopupOpen] = useState<boolean>(false);
 
   const timeoutFiredRef = useRef(false);
   const playableScenarios = schema.scenarios.filter((s) => s.id !== 'llm_example');
@@ -108,6 +112,9 @@ export function CrisisConsole({
     setSession(s);
     setRemainingSec(s.deadline.seconds);
     timeoutFiredRef.current = false;
+    if (s.ending) {
+      setEndingPopupOpen(true);
+    }
   }, []);
 
   const launchSolo = async () => {
@@ -516,6 +523,20 @@ export function CrisisConsole({
 
   return (
     <div className="max-w-3xl mx-auto space-y-4 pb-8">
+      <EndingModal
+        session={session}
+        open={endingPopupOpen}
+        onCloseToMessage={() => setEndingPopupOpen(false)}
+        onOpenHistory={() => {
+          setEndingPopupOpen(false);
+          setDrawer('history');
+        }}
+        onNewCampaign={() => {
+          setEndingPopupOpen(false);
+          setSession(null);
+        }}
+      />
+
       {/* ULTRA-CLEAN SINGLE TOP BAR */}
       <div className="panel px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 bg-[#080d14]">
         <div className="flex flex-wrap items-center gap-3">
@@ -608,36 +629,44 @@ export function CrisisConsole({
         </div>
       )}
 
-      {/* ENDGAME DEBRIEF */}
-      {session.finished && (
-        <div className="panel p-5 border-amber-500/50 bg-gradient-to-r from-slate-950 via-amber-950/20 to-slate-950 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* ENDGAME SUMMARY BAR (OPENS VERDICT POPUP) */}
+      {session.finished && session.ending && (
+        <div
+          className={`panel p-4 flex flex-wrap items-center justify-between gap-3 border ${
+            session.ending.ai_concedes
+              ? 'border-emerald-500/60 bg-emerald-950/20'
+              : session.ending.status === 'pyrrhic'
+                ? 'border-amber-500/60 bg-amber-950/20'
+                : 'border-rose-500/60 bg-rose-950/20'
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            {session.ending.ai_concedes ? (
+              <Award className="w-5 h-5 text-emerald-400 shrink-0" />
+            ) : (
+              <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
+            )}
             <div>
-              <div className="text-[11px] font-mono uppercase text-amber-400">
-                Campaign Concluded // AI Brain Declassified
+              <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-white">
+                {session.ending.banner} — {session.ending.title}
               </div>
-              <div className="text-2xl font-bold text-white mt-0.5">
-                {session.negotiator_fate.title} ·{' '}
-                <span className="text-cyan-300">{String(session.summary.outcome_label)}</span>
-              </div>
+              <div className="text-xs text-slate-300">{session.ending.trigger_reason}</div>
             </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setEndingPopupOpen(true)}
+              className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-mono text-cyan-200 cursor-pointer"
+            >
+              View Verdict &amp; AI Brain
+            </button>
             <a
               href={`/api/sessions/${session.session_id}/export/report`}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-300"
             >
               <Download className="w-3.5 h-3.5" />
-              Export Report
             </a>
           </div>
-          <p className="text-sm text-slate-200">{session.negotiator_fate.verdict}</p>
-          {session.ai_doctrine.private_memo && (
-            <div className="p-3 rounded-lg bg-slate-950/90 border border-cyan-500/30 text-xs text-cyan-100">
-              <strong className="font-mono text-cyan-400 uppercase mr-1.5">
-                AI’s Hidden Doctrine ({session.ai_doctrine.doctrine_title}):
-              </strong>
-              {session.ai_doctrine.private_memo}
-            </div>
-          )}
         </div>
       )}
 
@@ -673,6 +702,32 @@ export function CrisisConsole({
             </div>
           ))}
         </div>
+
+        {/* PLAIN-ENGLISH THRESHOLD WARNINGS IN RECON PANE */}
+        {session.warnings.length > 0 && !session.finished && (
+          <div className="pt-2 border-t border-slate-800 space-y-2">
+            {session.warnings.map((w, idx) => (
+              <div
+                key={idx}
+                className={`p-2.5 rounded-lg border text-xs flex items-start gap-2 ${
+                  w.level === 'critical'
+                    ? 'bg-rose-950/35 border-rose-500/50 text-rose-100'
+                    : w.level === 'opportunity'
+                      ? 'bg-emerald-950/30 border-emerald-500/45 text-emerald-100'
+                      : 'bg-amber-950/25 border-amber-500/40 text-amber-100'
+                }`}
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-mono font-bold uppercase text-[10px] mr-1.5">
+                    {w.title}:
+                  </span>
+                  {w.text}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* 3. CURRENT AI TRANSMISSION ONLY (HISTORY LIVES IN ITS OWN PANEL) */}
@@ -715,8 +770,31 @@ export function CrisisConsole({
         </div>
       )}
 
-      {/* 4. FREE-TEXT RESPONSE TERMINAL — NO MECHANICAL ACTION BUTTONS! */}
-      {!session.finished && (
+      {/* 4. FREE-TEXT RESPONSE TERMINAL — OR CLOSED CHANNEL FOOTER ON ENDING */}
+      {session.finished ? (
+        <div className="panel p-4 bg-slate-950 border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs font-mono text-slate-400">
+            [DIPLOMATIC CHANNEL CLOSED ON DAY {session.day}] —{' '}
+            {session.ending?.ai_concedes
+              ? 'THE SUPERHUMAN AI HAS CONCEDED.'
+              : 'THE CRISIS HAS CONCLUDED.'}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setDrawer('history')}
+              className="px-3 py-1.5 rounded-lg bg-violet-500/20 border border-violet-500/40 text-violet-200 text-xs font-mono cursor-pointer"
+            >
+              Rewind &amp; Fork
+            </button>
+            <button
+              onClick={() => setSession(null)}
+              className="px-4 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs font-mono cursor-pointer"
+            >
+              New Campaign
+            </button>
+          </div>
+        </div>
+      ) : (
         <div className="panel p-5 bg-[#060a10] border-slate-700/80 space-y-3">
           <div className="flex items-center justify-between text-[11px] font-mono">
             <span className="text-amber-300 uppercase tracking-wider">

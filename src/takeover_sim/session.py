@@ -48,6 +48,13 @@ from takeover_sim.diplomacy import (
     treaty_from_offer,
 )
 from takeover_sim.dynamics import clamp, step
+from takeover_sim.endings import (
+    EndingResult,
+    build_recon_warnings,
+    evaluate_early_ending,
+    evaluate_horizon_ending,
+    generate_final_ai_message,
+)
 from takeover_sim.engine import DecisionRecord, Event, _detect_events
 from takeover_sim.fog import MASKED_AI_ACTIONS, compute_fog_view
 from takeover_sim.interpreter import generate_live_ai_reply, interpret_directive
@@ -325,6 +332,7 @@ class Branch:
     used_shocks: set[str]
     recent_audit: bool = False
     audit_count: int = 0
+    ending: EndingResult | None = None
     turn_log: list[dict[str, Any]] = field(default_factory=list)
     checkpoints: list[TurnCheckpoint] = field(default_factory=list)
 
@@ -479,7 +487,7 @@ class SimulationSession:
     @property
     def finished(self) -> bool:
         b = self.branch
-        return b.history[-1].day >= b.cfg.run.days
+        return b.ending is not None or b.history[-1].day >= b.cfg.run.days
 
     def step_turn(
         self,
@@ -498,7 +506,7 @@ class SimulationSession:
         validated kernel action + deal response).
         """
         b = self.branch
-        if b.history[-1].day >= b.cfg.run.days:
+        if self.finished:
             return self.to_payload()
 
         cfg = b.cfg
@@ -761,42 +769,97 @@ class SimulationSession:
             }
         )
 
-        # 8. Generate next AI diplomatic communiqué & deal offer
-        comm = generate_ai_communique(
+        # 8. Check for decisive early termination OR horizon conclusion
+        dl = compute_ai_deadline(cur, cfg)
+        ending = evaluate_early_ending(
             cur,
-            end_iso,
             cfg,
-            b.in_force,
-            b.treaties,
-            human_actor=self.human_actor,
-            human_message=typed_text,
-            recent_betrayal=recent_betrayal,
-            turn_index=b.decision_index,
+            stance=self.mandate_preset,
+            ai_leverage=float(dl["ai_leverage"]),
         )
-        if self.doctrine.live_llm_active and typed_text:
-            live_fog = compute_fog_view(cur, b.in_force, cfg, reveal_truth=False)
-            live_sitrep = build_human_sitrep(cur, live_fog, cfg, human_actor=self.human_actor)
-            live_body = generate_live_ai_reply(
+        if ending is None and cur.day >= cfg.run.days:
+            ending = evaluate_horizon_ending(
+                cur, summarize(b.history, cfg), stance=self.mandate_preset
+            )
+
+        if ending is not None:
+            final_msg = generate_final_ai_message(
+                ending,
+                cur,
                 cfg,
-                self.doctrine.codename,
-                typed_text,
-                live_sitrep,
-                b.in_force["ai"],
-                comm.body,
+                codename=self.doctrine.codename,
+                doctrine_title=self.doctrine.doctrine_title,
+                live_llm_active=self.doctrine.live_llm_active,
             )
-            comm = Communique(
-                day=comm.day,
-                date=comm.date,
-                sender=comm.sender,
-                headline=comm.headline,
-                body=live_body,
-                tone=comm.tone,
-                offer=comm.offer,
-                meta=comm.meta,
+            ending = ending.with_message(final_msg)
+            b.ending = ending
+            b.pending_offer = None
+            final_headline = (
+                f"FINAL TRANSMISSION // {self.doctrine.codename} CONCEDES"
+                if ending.ai_concedes
+                else f"FINAL TRANSMISSION // {ending.banner}"
             )
-        b.communiques.append(comm)
-        if comm.offer is not None:
-            b.pending_offer = comm.offer
+            b.communiques.append(
+                Communique(
+                    day=cur.day,
+                    date=end_iso,
+                    sender="ai",
+                    headline=final_headline,
+                    body=final_msg,
+                    tone="calm" if ending.ai_concedes else "hostile",
+                    offer=None,
+                    meta={
+                        "final_transmission": True,
+                        "ai_concedes": ending.ai_concedes,
+                        "ending_key": ending.key,
+                    },
+                )
+            )
+            b.dispatches.append(
+                {
+                    "day": cur.day,
+                    "date": end_iso,
+                    "kind": "ending",
+                    "text": f"{ending.banner}: {ending.trigger_reason}",
+                }
+            )
+        else:
+            # Generate next AI diplomatic communiqué & deal offer
+            comm = generate_ai_communique(
+                cur,
+                end_iso,
+                cfg,
+                b.in_force,
+                b.treaties,
+                human_actor=self.human_actor,
+                human_message=typed_text,
+                recent_betrayal=recent_betrayal,
+                turn_index=b.decision_index,
+            )
+            if self.doctrine.live_llm_active and typed_text:
+                live_fog = compute_fog_view(cur, b.in_force, cfg, reveal_truth=False)
+                live_sitrep = build_human_sitrep(cur, live_fog, cfg, human_actor=self.human_actor)
+                live_body = generate_live_ai_reply(
+                    cfg,
+                    self.doctrine.codename,
+                    typed_text,
+                    live_sitrep,
+                    b.in_force["ai"],
+                    comm.body,
+                )
+                comm = Communique(
+                    day=comm.day,
+                    date=comm.date,
+                    sender=comm.sender,
+                    headline=comm.headline,
+                    body=live_body,
+                    tone=comm.tone,
+                    offer=comm.offer,
+                    meta=comm.meta,
+                )
+            b.communiques.append(comm)
+            if comm.offer is not None:
+                b.pending_offer = comm.offer
 
         self._save_checkpoint(b)
         return self.to_payload()
@@ -906,6 +969,7 @@ class SimulationSession:
             shock_rng=s_rng,
             used_shocks=set(cp.used_shocks),
             audit_count=source.audit_count,
+            ending=None,
             turn_log=[copy.deepcopy(t) for t in source.turn_log if t["end_day"] <= cp.day],
             checkpoints=[copy.copy(c) for c in source.checkpoints if c.day <= cp.day],
         )
@@ -1065,7 +1129,9 @@ class SimulationSession:
                 "classified": True,
             }
 
+        dl = compute_ai_deadline(cur, b.cfg)
         sitrep = build_human_sitrep(cur, fog, b.cfg, human_actor=self.human_actor)
+        warnings = build_recon_warnings(cur, fog, ai_leverage=float(dl["ai_leverage"]))
         ai_comms = [c for c in b.communiques if c.sender == "ai"]
         current_comm = ai_comms[-1].to_dict() if ai_comms else None
         last_fallout = timeline[-1]["fallout"] if timeline else ""
@@ -1083,10 +1149,12 @@ class SimulationSession:
             "total_days": b.cfg.run.days,
             "date": clock.at(cur.day).isoformat(),
             "finished": self.finished,
+            "ending": b.ending.to_dict() if b.ending is not None else None,
             "dual_action_online": dual_online,
             "dual_action_threshold": b.cfg.ai.traits.dual_action_threshold if reveal else None,
-            "deadline": compute_ai_deadline(cur, b.cfg),
+            "deadline": dl,
             "sitrep": sitrep,
+            "warnings": warnings,
             "current_communique": current_comm,
             "last_fallout": last_fallout,
             "seat_whispers": {

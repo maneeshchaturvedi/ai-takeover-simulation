@@ -217,6 +217,23 @@ export interface SitrepItem {
   text: string;
 }
 
+export interface ReconWarning {
+  level: 'critical' | 'warning' | 'opportunity';
+  title: string;
+  text: string;
+}
+
+export interface EndingResult {
+  key: string;
+  status: 'victory' | 'pyrrhic' | 'defeat' | 'stalemate';
+  banner: string;
+  title: string;
+  trigger_reason: string;
+  ai_concedes: boolean;
+  day: number;
+  final_message: string;
+}
+
 export interface AIDeadline {
   seconds: number;
   ai_leverage: number;
@@ -237,10 +254,12 @@ export interface SessionPayload {
   total_days: number;
   date: string;
   finished: boolean;
+  ending: EndingResult | null;
   dual_action_online: boolean;
   dual_action_threshold: number | null;
   deadline: AIDeadline;
   sitrep: SitrepItem[];
+  warnings: ReconWarning[];
   current_communique: Communique | null;
   last_fallout: string;
   seat_whispers?: Record<string, Communique>;

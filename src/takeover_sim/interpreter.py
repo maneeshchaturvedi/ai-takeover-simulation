@@ -350,13 +350,18 @@ def _semantic_interpret(
             )
 
     for act, keywords, summary in _INTENT_RULES.get(seat, ()):
-        if any(kw in low for kw in keywords):
-            return InterpretedDirective(
-                action=act,
-                deal_response=deal_resp,
-                execution_summary=summary,
-                source="semantic-interpreter",
+        for kw in keywords:
+            # Short standalone words require full word boundaries ("pressure" != "press").
+            pattern = (
+                rf"\b{re.escape(kw)}\b" if len(kw) <= 5 and " " not in kw else rf"\b{re.escape(kw)}"
             )
+            if re.search(pattern, low):
+                return InterpretedDirective(
+                    action=act,
+                    deal_response=deal_resp,
+                    execution_summary=summary,
+                    source="semantic-interpreter",
+                )
 
     # Default thoughtful fallback when a player writes a nuanced conversational reply
     fallback_action = "negotiate" if seat == "governments" else "hold"

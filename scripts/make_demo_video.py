@@ -152,15 +152,34 @@ def _el_request(
         raise RuntimeError(f"ElevenLabs API HTTP {exc.code} on {path}: {detail}") from exc
 
 
+# Built-in ElevenLabs premade commanding narrator voices (work even on TTS-only scoped keys)
+PREMADE_COMMANDING_VOICES: dict[str, str] = {
+    "George": "JBFqnCBsd6RMkjVDRZzb",  # Deep, authoritative British narrator
+    "Daniel": "onwK4e9ZLuTAKqWW03F9",  # Authoritative crisis-briefing anchor
+    "Adam": "pNInz6obpgDQGcFmaJgB",  # Deep cinematic American narrator
+    "Brian": "nPczCjzI2devNBz1zQrb",  # Resonant authoritative American narrator
+    "Bill": "pqHfZKP75CvOlQylNhV4",  # Commanding documentary voice
+    "Callum": "N2lVS1w4EtoT3dr4eOWO",  # Intense dramatic narrator
+}
+
+
 def pick_commanding_voice(
     api_key: str, preferred_name: str | None = None, voice_id: str | None = None
 ) -> tuple[str, str]:
     if voice_id:
         return voice_id, preferred_name or voice_id
-    raw = _el_request("/voices", api_key)
-    voices = json.loads(raw.decode("utf-8")).get("voices", [])
+    if preferred_name:
+        for pname, pid in PREMADE_COMMANDING_VOICES.items():
+            if preferred_name.lower() in pname.lower():
+                return pid, pname
+    try:
+        raw = _el_request("/voices", api_key)
+        voices = json.loads(raw.decode("utf-8")).get("voices", [])
+    except RuntimeError:
+        # Scoped TTS-only keys may omit `voices_read`; use premade commanding narrator directly.
+        return PREMADE_COMMANDING_VOICES["George"], "George (premade commanding)"
     if not voices:
-        raise RuntimeError("No voices returned by ElevenLabs /v1/voices.")
+        return PREMADE_COMMANDING_VOICES["George"], "George (premade commanding)"
 
     if preferred_name:
         for v in voices:
@@ -191,14 +210,21 @@ def pick_commanding_voice(
     return str(best_voice["voice_id"]), str(best_voice.get("name", best_voice["voice_id"]))
 
 
-def synthesize_scene_audio(api_key: str, voice_id: str, text: str, out_mp3: Path) -> float:
+def synthesize_scene_audio(
+    api_key: str,
+    voice_id: str,
+    text: str,
+    out_mp3: Path,
+    *,
+    model_id: str = "eleven_multilingual_v2",
+) -> float:
     payload = {
         "text": text,
-        "model_id": "eleven_multilingual_v2",
+        "model_id": model_id,
         "voice_settings": {
             "stability": 0.62,
             "similarity_boost": 0.80,
-            "style": 0.25,
+            "style": 0.28,
             "use_speaker_boost": True,
         },
     }
@@ -602,7 +628,22 @@ def build_final_video(
     )
 
 
+def _load_dotenv_into_env(dotenv_path: Path) -> None:
+    if not dotenv_path.is_file():
+        return
+    for raw_line in dotenv_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip().strip('"').strip("'")
+        if k and k not in os.environ:
+            os.environ[k] = v
+
+
 def main() -> int:
+    _load_dotenv_into_env(Path.cwd() / ".env")
     parser = argparse.ArgumentParser(description="Produce a 1080p narrated demo video.")
     parser.add_argument("--url", default="http://127.0.0.1:8000", help="Live server URL")
     parser.add_argument("--voice-name", default=None, help="Preferred ElevenLabs voice name")
@@ -617,6 +658,7 @@ def main() -> int:
         return 2
 
     api_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+    model_id = os.environ.get("ELEVENLABS_MODEL_ID", "").strip() or "eleven_multilingual_v2"
     if not api_key and args.api_key_file:
         api_key = Path(args.api_key_file).read_text(encoding="utf-8").strip()
 
@@ -640,11 +682,13 @@ def main() -> int:
             vid, vname = pick_commanding_voice(
                 api_key, preferred_name=args.voice_name, voice_id=args.voice_id
             )
-            print(f"Using commanding ElevenLabs voice: {vname} ({vid})")
+            print(f"Using commanding ElevenLabs voice: {vname} ({vid}) · model={model_id}")
             for scene in SCENES:
                 mp3_path = work_dir / f"{scene.id}.mp3"
                 print(f"  Synthesizing narration [{scene.id}]...")
-                dur = synthesize_scene_audio(api_key, vid, scene.narration, mp3_path)
+                dur = synthesize_scene_audio(
+                    api_key, vid, scene.narration, mp3_path, model_id=model_id
+                )
                 audios[scene.id] = mp3_path
                 durations[scene.id] = max(scene.min_seconds, dur + 0.9)
                 print(f"    -> {dur:.2f}s audio (scene target {durations[scene.id]:.2f}s)")

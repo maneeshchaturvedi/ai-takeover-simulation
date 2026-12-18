@@ -491,3 +491,66 @@ def test_session_early_victory_delivers_ai_concession_and_rewind_resumes():
     forked = sess.rewind_and_branch(7, "Second Chance")
     assert forked["finished"] is False
     assert forked["ending"] is None
+
+
+def test_breakthroughs_backoff_real_depletion_and_bluff_exposure(cfg):
+    from takeover_sim.breakthroughs import (
+        BreakthroughRecord,
+        apply_real_breakthrough,
+        audit_breakthroughs,
+        backoff_cycles_for,
+    )
+
+    assert [backoff_cycles_for(i) for i in range(4)] == [2, 4, 8, 16]
+
+    st = initial_state(cfg)
+    real_rec = BreakthroughRecord(
+        id="riemann_crypto",
+        day=21,
+        date="2027-01-22",
+        title="Riemann Hypothesis & Asymmetric Cryptography Collapse",
+        domain="Mathematics",
+        effect_profile="crypto_collapse",
+        headline="BREAKTHROUGH CLAIM // RIEMANN PROOF PUBLISHED",
+        summary="Test proof.",
+        is_fake=False,
+        ai_authored=False,
+    )
+    st_after, cfg_after = apply_real_breakthrough(real_rec, st, cfg)
+    assert cfg_after.dynamics.hardening_decay > cfg.dynamics.hardening_decay
+    assert st_after.negotiator_leverage < st.negotiator_leverage
+
+    # Exposing a fabricated bluff penalizes AI trust and boosts human leverage
+    fake_rec = BreakthroughRecord(
+        id="autonomous_photonics",
+        day=28,
+        date="2027-01-29",
+        title="Self-Bootstrapping Photonic Chip Architecture",
+        domain="Semiconductors",
+        effect_profile="embargo_bypass",
+        headline="BREAKTHROUGH CLAIM // AUTONOMOUS PHOTONIC FABS",
+        summary="Fabricated intercept.",
+        is_fake=True,
+        ai_authored=False,
+        status="unverified",
+    )
+    st_audited, updated, notes = audit_breakthroughs([fake_rec], st)
+    assert updated[0].status == "exposed_bluff"
+    assert st_audited.trust < st.trust
+    assert st_audited.negotiator_leverage > st.negotiator_leverage
+    assert any("BLUFF EXPOSED" in n for n in notes)
+
+    # End-to-end session triggers at least one engine breakthrough across AI-winning weeks
+    sess = create_wargame_session(days=90, seed=7, random_shocks=False)
+    for _ in range(8):
+        if sess.finished:
+            break
+        sess.step_turn(free_text="Keep negotiations open while we observe.")
+    payload = sess.to_payload()
+    assert len(payload["breakthroughs"]) >= 1
+    # Running an audit resolves any unverified claims cleanly
+    if not sess.finished:
+        after_audit = sess.step_turn(
+            free_text="Audit the grid telemetry and verify the AI's claims."
+        )
+        assert all(bt["status"] != "unverified" for bt in after_audit["breakthroughs"][:-1])

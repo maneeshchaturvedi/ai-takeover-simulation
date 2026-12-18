@@ -28,6 +28,11 @@ from takeover_sim.ai_genesis import (
     apply_doctrine_to_config,
     synthesize_ai_doctrine,
 )
+from takeover_sim.breakthroughs import (
+    BreakthroughRecord,
+    audit_breakthroughs,
+    maybe_trigger_breakthrough,
+)
 from takeover_sim.clock import SimClock
 from takeover_sim.config import (
     ACTOR_NAMES,
@@ -303,6 +308,8 @@ class TurnCheckpoint:
     treaties: list[ActiveTreaty]
     pending_offer: DealOffer | None
     used_shocks: set[str]
+    breakthroughs: list[BreakthroughRecord]
+    last_breakthrough_turn: int
     history_len: int
     decisions_len: int
     events_len: int
@@ -333,6 +340,8 @@ class Branch:
     recent_audit: bool = False
     audit_count: int = 0
     ending: EndingResult | None = None
+    breakthroughs: list[BreakthroughRecord] = field(default_factory=list)
+    last_breakthrough_turn: int = 0
     turn_log: list[dict[str, Any]] = field(default_factory=list)
     checkpoints: list[TurnCheckpoint] = field(default_factory=list)
 
@@ -472,6 +481,8 @@ class SimulationSession:
                 treaties=[copy.copy(t) for t in b.treaties],
                 pending_offer=b.pending_offer,
                 used_shocks=set(b.used_shocks),
+                breakthroughs=[copy.copy(r) for r in b.breakthroughs],
+                last_breakthrough_turn=b.last_breakthrough_turn,
                 history_len=len(b.history),
                 decisions_len=len(b.decisions),
                 events_len=len(b.events),
@@ -710,6 +721,54 @@ class SimulationSession:
                     }
                 )
 
+        # 7b. Audit any unverified AI breakthrough claims when humans run intel audits / leaks
+        audit_notes: list[str] = []
+        if b.breakthroughs and (
+            b.in_force.get("governments") in ("audit_intelligence", "leak_classified_dossiers")
+            or b.in_force.get("resistance") == "inform_public"
+        ):
+            cur, b.breakthroughs, audit_notes = audit_breakthroughs(b.breakthroughs, cur)
+            b.history[-1] = cur
+            for note in audit_notes:
+                b.dispatches.append(
+                    {
+                        "day": cur.day,
+                        "date": end_iso,
+                        "kind": "bluff" if "BLUFF EXPOSED" in note else "breakthrough",
+                        "text": note,
+                    }
+                )
+
+        # 7c. Engine-driven AI Breakthrough check (requires AI win + exponential backoff)
+        if cur.day < cfg.run.days:
+            bt_record, cur, cfg = maybe_trigger_breakthrough(
+                state,
+                cur,
+                end_iso,
+                b.in_force,
+                cfg,
+                b.shock_rng,
+                existing=b.breakthroughs,
+                turn_index=b.decision_index,
+                last_breakthrough_turn=b.last_breakthrough_turn,
+                codename=self.doctrine.codename,
+                live_llm_active=self.doctrine.live_llm_active,
+            )
+            if bt_record is not None:
+                b.cfg = cfg
+                b.history[-1] = cur
+                b.breakthroughs.append(bt_record)
+                b.last_breakthrough_turn = b.decision_index
+                turn_markers.append(f"breakthrough:{bt_record.id}")
+                b.dispatches.append(
+                    {
+                        "day": cur.day,
+                        "date": end_iso,
+                        "kind": "breakthrough",
+                        "text": f"{bt_record.headline} — {bt_record.summary}",
+                    }
+                )
+
         # Build plain-English fallout narrative for the previous turn
         d_food = cur.food_stock_days - state.food_stock_days
         d_enc = cur.enclave_security - state.enclave_security
@@ -739,6 +798,7 @@ class SimulationSession:
             + "Over the past week, "
             + ", ".join(fallout_bits)
             + "."
+            + (f" {' '.join(audit_notes)}" if audit_notes else "")
         )
 
         # Record structured turn entry for visual swimlane timeline & week deltas
@@ -970,6 +1030,8 @@ class SimulationSession:
             used_shocks=set(cp.used_shocks),
             audit_count=source.audit_count,
             ending=None,
+            breakthroughs=[copy.copy(r) for r in cp.breakthroughs],
+            last_breakthrough_turn=cp.last_breakthrough_turn,
             turn_log=[copy.deepcopy(t) for t in source.turn_log if t["end_day"] <= cp.day],
             checkpoints=[copy.copy(c) for c in source.checkpoints if c.day <= cp.day],
         )
@@ -1130,8 +1192,15 @@ class SimulationSession:
             }
 
         dl = compute_ai_deadline(cur, b.cfg)
+        # Active real algorithmic_leap breakthroughs further tighten the AI response clock
+        algo_leaps = sum(
+            1 for r in b.breakthroughs if not r.is_fake and r.effect_profile == "algorithmic_leap"
+        )
+        if algo_leaps > 0:
+            dl["seconds"] = max(120, int(dl["seconds"]) - 45 * algo_leaps)
         sitrep = build_human_sitrep(cur, fog, b.cfg, human_actor=self.human_actor)
         warnings = build_recon_warnings(cur, fog, ai_leverage=float(dl["ai_leverage"]))
+        bt_views = [r.to_view(declassified=reveal) for r in b.breakthroughs]
         ai_comms = [c for c in b.communiques if c.sender == "ai"]
         current_comm = ai_comms[-1].to_dict() if ai_comms else None
         last_fallout = timeline[-1]["fallout"] if timeline else ""
@@ -1155,6 +1224,7 @@ class SimulationSession:
             "deadline": dl,
             "sitrep": sitrep,
             "warnings": warnings,
+            "breakthroughs": bt_views,
             "current_communique": current_comm,
             "last_fallout": last_fallout,
             "seat_whispers": {

@@ -577,6 +577,22 @@ export function MultiplayerConsole({ schema, initialRoomCode, onBackToSolo }: Pr
                   {item.text}
                 </div>
               ))}
+              {sess.breakthroughs.length > 0 && (() => {
+                const bt = sess.breakthroughs[sess.breakthroughs.length - 1];
+                return (
+                  <div className="pt-2 border-t border-slate-800">
+                    <div className="p-2.5 rounded bg-slate-950 border border-cyan-500/35 space-y-1 text-[11px]">
+                      <div className="flex items-center justify-between font-mono text-[10px]">
+                        <span className="text-cyan-300 font-bold">{bt.headline}</span>
+                        <span className="text-amber-300 uppercase">
+                          {bt.status.replace('_', ' ')}
+                        </span>
+                      </div>
+                      <p className="text-slate-200">{bt.summary}</p>
+                    </div>
+                  </div>
+                );
+              })()}
               {sess.warnings.length > 0 && room.status === 'playing' && (
                 <div className="pt-2 border-t border-slate-800 space-y-1.5">
                   {sess.warnings.map((w, idx) => (

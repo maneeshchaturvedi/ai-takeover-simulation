@@ -130,6 +130,30 @@ export function EndingModal({
                 ))}
               </div>
             )}
+            {session.breakthroughs.length > 0 && (
+              <div className="pt-2 border-t border-slate-800 space-y-1">
+                <div className="text-[10px] font-mono uppercase text-slate-400">
+                  Declassified AI Breakthrough Claims
+                </div>
+                {session.breakthroughs.map((bt) => (
+                  <div
+                    key={`${bt.id}-${bt.day}`}
+                    className="flex items-center justify-between text-[11px] font-mono"
+                  >
+                    <span className="text-slate-200 truncate">
+                      Day {bt.day}: {bt.title} {bt.ai_authored ? '(AI R&D)' : ''}
+                    </span>
+                    <span
+                      className={
+                        bt.is_fake ? 'text-emerald-300 shrink-0 ml-2' : 'text-rose-300 shrink-0 ml-2'
+                      }
+                    >
+                      {bt.is_fake ? 'FABRICATED BLUFF' : 'REAL BREAKTHROUGH'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 

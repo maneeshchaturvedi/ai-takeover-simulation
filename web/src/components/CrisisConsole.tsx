@@ -703,6 +703,44 @@ export function CrisisConsole({
           ))}
         </div>
 
+        {/* LATEST AI BREAKTHROUGH DISPATCH IN RECON PANE */}
+        {session.breakthroughs.length > 0 && (() => {
+          const latestBt = session.breakthroughs[session.breakthroughs.length - 1];
+          const badgeStyle =
+            latestBt.status === 'exposed_bluff'
+              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+              : latestBt.status === 'verified'
+                ? 'bg-rose-500/20 text-rose-200 border-rose-500/40'
+                : 'bg-amber-500/20 text-amber-200 border-amber-500/40';
+          return (
+            <div className="pt-2 border-t border-slate-800">
+              <div className="p-3 rounded-lg bg-slate-950/85 border border-cyan-500/35 space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] font-mono">
+                  <span className="text-cyan-300 font-bold uppercase">
+                    {latestBt.headline} ({latestBt.domain})
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {latestBt.ai_authored && (
+                      <span className="px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-200 border border-violet-500/40">
+                        AI R&amp;D
+                      </span>
+                    )}
+                    <span className={`px-1.5 py-0.5 rounded border uppercase ${badgeStyle}`}>
+                      {latestBt.status === 'exposed_bluff'
+                        ? 'BLUFF EXPOSED'
+                        : latestBt.status === 'verified'
+                          ? 'VERIFIED REAL'
+                          : 'UNVERIFIED'}
+                    </span>
+                  </div>
+                </div>
+                <p className="text-xs text-slate-200 leading-relaxed">{latestBt.summary}</p>
+                <p className="text-[11px] text-slate-400 italic">{latestBt.effect_hint}</p>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* PLAIN-ENGLISH THRESHOLD WARNINGS IN RECON PANE */}
         {session.warnings.length > 0 && !session.finished && (
           <div className="pt-2 border-t border-slate-800 space-y-2">
@@ -907,6 +945,37 @@ export function CrisisConsole({
                   <EnclaveVsWorldBar session={session} />
                   <InfrastructureNetworkSVG session={session} />
                   <AICoreAndRadarSVG session={session} />
+                  {session.breakthroughs.length > 0 && (
+                    <div className="panel p-3.5 space-y-2">
+                      <div className="font-mono uppercase text-[10px] text-cyan-400 font-bold">
+                        AI Breakthroughs &amp; Claims ({session.breakthroughs.length})
+                      </div>
+                      {[...session.breakthroughs].reverse().map((bt) => (
+                        <div
+                          key={`${bt.id}-${bt.day}`}
+                          className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 space-y-1 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                            <span className="text-slate-200 font-bold">
+                              Day {bt.day} · {bt.title}
+                            </span>
+                            <span
+                              className={
+                                bt.status === 'exposed_bluff'
+                                  ? 'text-emerald-300'
+                                  : bt.status === 'verified'
+                                    ? 'text-rose-300'
+                                    : 'text-amber-300'
+                              }
+                            >
+                              {bt.status.replace('_', ' ').toUpperCase()}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-400">{bt.effect_hint}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <div className="panel p-3.5 text-xs text-slate-400 space-y-1">
                     <div className="font-mono uppercase text-[10px] text-rose-400">
                       Engine Black Swan Director

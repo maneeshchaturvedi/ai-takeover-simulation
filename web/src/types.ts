@@ -223,6 +223,20 @@ export interface ReconWarning {
   text: string;
 }
 
+export interface BreakthroughView {
+  id: string;
+  day: number;
+  date: string;
+  title: string;
+  domain: string;
+  headline: string;
+  summary: string;
+  status: 'unverified' | 'verified' | 'exposed_bluff';
+  ai_authored: boolean;
+  effect_hint: string;
+  is_fake: boolean | null;
+}
+
 export interface EndingResult {
   key: string;
   status: 'victory' | 'pyrrhic' | 'defeat' | 'stalemate';
@@ -260,6 +274,7 @@ export interface SessionPayload {
   deadline: AIDeadline;
   sitrep: SitrepItem[];
   warnings: ReconWarning[];
+  breakthroughs: BreakthroughView[];
   current_communique: Communique | null;
   last_fallout: string;
   seat_whispers?: Record<string, Communique>;

@@ -38,6 +38,7 @@ DEFAULT_KEY_ENV = {"anthropic": "ANTHROPIC_API_KEY", "openai_compatible": "OPENA
 RETRYABLE_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504, 529})
 TRANSIENT_ATTEMPTS = 4
 MAX_RATIONALE_CHARS = 500
+MAX_CONSECUTIVE_PROVIDER_FAILURES = 3  # then stop asking for the rest of the run
 
 Message = dict[str, str]
 Transport = Callable[[str, Mapping[str, str], bytes, float], tuple[int, bytes]]
@@ -235,6 +236,7 @@ class LLMActor:
         self.legal = action_names(name)
         self.system = system_prompt(name, cfg)
         self.disabled_reason: str | None = None
+        self.provider_failures = 0
 
     def _fall_back(self, obs: Observation, reason: str) -> Decision:
         decision = self.fallback.decide(obs)
@@ -261,7 +263,12 @@ class LLMActor:
                 self.disabled_reason = str(exc)  # stop asking for the rest of the run
                 return self._fall_back(obs, self.disabled_reason)
             except LLMError as exc:
+                # Circuit breaker: a dead provider must not stall every remaining decision.
+                self.provider_failures += 1
+                if self.provider_failures >= MAX_CONSECUTIVE_PROVIDER_FAILURES:
+                    self.disabled_reason = f"provider failed {self.provider_failures} times: {exc}"
                 return self._fall_back(obs, str(exc))
+            self.provider_failures = 0
             try:
                 action, rationale = parse_decision(reply, self.legal)
             except ValueError as exc:

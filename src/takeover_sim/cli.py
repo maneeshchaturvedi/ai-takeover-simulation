@@ -76,6 +76,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     sources = result.summary["decisions_by_source"]
     if set(sources) - {"rule", "scripted"}:
         print("decisions by source:", ", ".join(f"{k} {v}" for k, v in sources.items()))
+    if sources.get("fallback"):
+        print(
+            f"warning: {sources['fallback']} LLM decisions fell back to the rule policy; "
+            "see decisions.jsonl for the reasons",
+            file=sys.stderr,
+        )
     print(f"report: {report}")
     return 0
 

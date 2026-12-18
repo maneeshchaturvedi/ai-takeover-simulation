@@ -167,7 +167,8 @@ What the adapter guarantees:
   rule policy and recorded as a `fallback`. The run summary counts decisions by
   source, so a run that silently fell back cannot pass as an LLM run.
 - **Bounded cost.** `llm.max_calls_per_run` is a hard cap. A 180-day run needs
-  26 decisions per LLM actor.
+  26 decisions per LLM actor. After three consecutive provider failures an actor
+  stops calling and uses the rule policy for the rest of the run.
 - **Repeatability.** Valid decisions are cached under `.cache/llm`, keyed by
   model, seed and the full prompt. Re-running a scenario is free and identical.
 
@@ -236,7 +237,7 @@ Design decisions that matter:
 
 ```bash
 pip install -e ".[dev]"
-pytest            # 162 tests, a few seconds
+pytest            # 163 tests, a few seconds
 ruff check . && ruff format --check .
 mypy              # strict
 ```

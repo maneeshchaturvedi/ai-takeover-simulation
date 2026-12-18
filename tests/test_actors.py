@@ -200,6 +200,15 @@ def test_llm_actor_falls_back_on_provider_errors_but_keeps_trying_later(llm_cfg)
     assert actor.decide(observe(llm_cfg, "ai")).source == "llm"
 
 
+def test_a_dead_provider_trips_a_circuit_breaker(llm_cfg):
+    client = FakeClient(*[LLMError("network error")] * 3)
+    actor = llm_actor(llm_cfg, client)
+    sources = [actor.decide(observe(llm_cfg, "ai")).source for _ in range(6)]
+    assert sources == ["fallback"] * 6
+    assert len(client.calls) == 3  # asked three times, then stopped asking
+    assert "provider failed 3 times" in actor.disabled_reason
+
+
 def test_budget_exhaustion_disables_the_llm_for_the_rest_of_the_run(llm_cfg):
     client = FakeClient(LLMBudgetExceeded("budget spent"))
     actor = llm_actor(llm_cfg, client)

@@ -279,18 +279,6 @@ export function CrisisConsole({
     }
   };
 
-  const handleShock = async (shockId: string) => {
-    if (!session) return;
-    setBusy(true);
-    try {
-      syncAfterTurn(await api.injectShock(session.session_id, shockId));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleLiveTune = async (revealOverride?: boolean) => {
     if (!session) return;
     setBusy(true);
@@ -897,7 +885,7 @@ export function CrisisConsole({
                 }`}
               >
                 <Flame className="w-3.5 h-3.5" />
-                Posture & Shocks
+                Human Posture
               </button>
             </div>
 
@@ -911,7 +899,10 @@ export function CrisisConsole({
               <div className="panel p-4 space-y-4">
                 <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 text-[11px] text-slate-400 flex items-start gap-2">
                   <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-                  <span>AI parameters are sealed. Only your own human posture &amp; shocks can be adjusted.</span>
+                  <span>
+                    The AI seat is strictly autonomous and Black Swan events are injected solely by
+                    the game engine. Only your own human posture can be tuned here.
+                  </span>
                 </div>
 
                 <div className="flex items-center justify-between p-2.5 rounded-lg bg-slate-900 border border-slate-800 text-xs">
@@ -940,18 +931,39 @@ export function CrisisConsole({
                 </div>
 
                 <div className="space-y-1.5 pt-2 border-t border-slate-800">
-                  <div className="text-[11px] font-mono uppercase text-rose-400">Inject Black Swan Crisis</div>
-                  {schema.shocks.map((sh) => (
-                    <button
-                      key={sh.id}
-                      onClick={() => handleShock(sh.id)}
-                      disabled={busy}
-                      className="w-full text-left p-2 rounded-lg bg-slate-900/70 hover:bg-slate-800 border border-slate-800 text-xs cursor-pointer"
+                  <div className="flex items-center justify-between text-[11px] font-mono uppercase">
+                    <span className="text-rose-400">Engine Black Swan Director</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[9px] ${
+                        session.random_shocks
+                          ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}
                     >
-                      <div className="font-semibold text-slate-200">{sh.title}</div>
-                      <div className="text-[10px] text-slate-400">{sh.summary}</div>
-                    </button>
-                  ))}
+                      {session.random_shocks ? 'ENGINE ACTIVE' : 'DISABLED'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-snug">
+                    Black Swan crises (solar storms, leaks, goal drift, perimeter breaches) are
+                    triggered unpredictably by the simulation engine—never manually.
+                  </p>
+                  {session.dispatches.filter((d) => d.kind === 'shock').length > 0 && (
+                    <div className="space-y-1 pt-1">
+                      {session.dispatches
+                        .filter((d) => d.kind === 'shock')
+                        .map((ev, idx) => (
+                          <div
+                            key={idx}
+                            className="p-2 rounded bg-rose-950/25 border border-rose-500/30 text-[11px] text-rose-100"
+                          >
+                            <span className="font-mono text-[10px] text-rose-300 mr-1.5">
+                              Day {ev.day}:
+                            </span>
+                            {ev.text}
+                          </div>
+                        ))}
+                    </div>
+                  )}
                 </div>
 
                 {session.branches.length > 1 && (

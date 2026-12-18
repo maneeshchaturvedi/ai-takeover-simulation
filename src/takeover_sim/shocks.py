@@ -156,12 +156,30 @@ def apply_shock(
 
 
 def maybe_roll_shock(
-    state: WorldState, rng: random.Random, used: set[str], probability: float = 0.12
+    state: WorldState, rng: random.Random, used: set[str], probability: float = 0.14
 ) -> str | None:
-    """Optionally select an unused shock for random Black Swan mode."""
+    """Engine-driven Black Swan Director: selects context-weighted crises organically."""
     if state.day < 14 or rng.random() > probability:
         return None
     pool = [s.id for s in SHOCK_CATALOG if s.id not in used]
     if not pool:
         return None
-    return rng.choice(pool)
+
+    # Weight candidate Black Swans by live world pressures so crises feel earned
+    weights: list[float] = []
+    for sid in pool:
+        w = 1.0
+        if sid == "ai_goal_drift" and state.ai_capability >= 1.25:
+            w = 2.4
+        elif sid == "coolant_crisis" and state.compute_share >= 0.25:
+            w = 2.0
+        elif sid == "whistleblower_leak" and state.info_integrity <= 0.55:
+            w = 2.2
+        elif (sid == "coalition_defection" and state.unrest >= 0.35) or (
+            sid == "enclave_breach" and state.conflict >= 0.20
+        ):
+            w = 2.0
+        elif sid == "microgrid_breakthrough" and state.resistance >= 0.15:
+            w = 1.8
+        weights.append(w)
+    return rng.choices(pool, weights=weights, k=1)[0]

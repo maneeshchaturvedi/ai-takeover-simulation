@@ -720,6 +720,8 @@ class SimulationSession:
         return self.to_payload()
 
     def inject_shock(self, shock_id: str) -> dict[str, Any]:
+        if self.lock_ai_params:
+            raise ValueError("Black Swan events are injected exclusively by the game engine.")
         b = self.branch
         cur = b.history[-1]
         clock = SimClock.from_iso(b.cfg.run.start_date)
@@ -1031,6 +1033,8 @@ def create_wargame_session(
     """
     user_overrides = list(overrides or [])
     if lock_ai_params:
+        if human_actor == "ai":
+            raise ValueError("The AI seat is strictly autonomous in Crisis Control mode.")
         _reject_ai_overrides(user_overrides)
 
     base_raw: dict[str, Any] = load_raw(scenario_path) if scenario_path else {}

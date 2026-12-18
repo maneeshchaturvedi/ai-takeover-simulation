@@ -213,8 +213,18 @@ def test_fastapi_endpoints_end_to_end():
     assert stepped.json()["ai_intel"]["audits_completed"] == 1
     assert len(stepped.json()["timeline"]) == 1
 
+    # Attempting to play the AI seat in Crisis Control is strictly rejected
+    blocked_ai_seat = client.post(
+        "/api/sessions",
+        json={"human_actor": "ai", "model_family": "claude"},
+    )
+    assert blocked_ai_seat.status_code == 400
+    assert "strictly autonomous" in blocked_ai_seat.json()["detail"].lower()
+
+    # Manual Black Swan shock injection is strictly rejected — engine-driven only!
     shocked = client.post(f"/api/sessions/{sid}/shock", json={"shock_id": "whistleblower_leak"})
-    assert shocked.status_code == 200
+    assert shocked.status_code == 400
+    assert "game engine" in shocked.json()["detail"].lower()
 
     # Live mid-run AI parameter tampering is also rejected
     blocked_tune = client.post(

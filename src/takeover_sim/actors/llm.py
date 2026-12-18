@@ -93,19 +93,19 @@ class LLMClient:
 
     # -- wire formats ---------------------------------------------------------
 
+    def _is_reasoning_anthropic(self) -> bool:
+        model_l = self.cfg.model.lower()
+        return self.cfg.provider == "anthropic" and (
+            "-5" in model_l
+            or "fable-" in model_l
+            or "claude-opus-4-7" in model_l
+            or "claude-opus-4-8" in model_l
+        )
+
     def _supports_temperature(self) -> bool:
         if self.cfg.temperature < 0:
             return False
-        model_l = self.cfg.model.lower()
-        return not (
-            self.cfg.provider == "anthropic"
-            and (
-                "-5" in model_l
-                or "fable-" in model_l
-                or "claude-opus-4-7" in model_l
-                or "claude-opus-4-8" in model_l
-            )
-        )
+        return not self._is_reasoning_anthropic()
 
     def _request(
         self, system: str, messages: list[Message], *, include_temperature: bool = True
@@ -119,7 +119,13 @@ class LLMClient:
             url = (cfg.base_url or ANTHROPIC_DEFAULT_URL).rstrip("/") + "/v1/messages"
             headers["x-api-key"] = self.api_key
             headers["anthropic-version"] = ANTHROPIC_VERSION
-            payload["max_tokens"] = cfg.max_output_tokens
+            # Claude 5+ models spend internal thinking_tokens out of max_tokens;
+            # enforce a >=1600 floor so visible text is never clipped mid-sentence.
+            payload["max_tokens"] = (
+                max(cfg.max_output_tokens, 1600)
+                if self._is_reasoning_anthropic()
+                else cfg.max_output_tokens
+            )
             payload["system"] = system
             payload["messages"] = messages
         else:

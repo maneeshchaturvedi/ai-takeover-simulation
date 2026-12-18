@@ -602,10 +602,10 @@ def generate_live_ai_opening(
         "Open the encrypted channel now."
     )
     try:
-        fast_llm_cfg = replace(cfg.llm, max_output_tokens=max(cfg.llm.max_output_tokens, 500))
+        fast_llm_cfg = replace(cfg.llm, max_output_tokens=max(cfg.llm.max_output_tokens, 1600))
         client = LLMClient(fast_llm_cfg)
         reply = client.complete(system, [{"role": "user", "content": prompt}]).strip()
-        return reply[:1200] if reply else fallback_body
+        return reply[:2400] if reply else fallback_body
     except LLMError:
         return fallback_body
 
@@ -667,10 +667,10 @@ def generate_live_ai_week_update(
     )
     messages = _normalize_chat_messages(recent_history, prompt)
     try:
-        fast_llm_cfg = replace(cfg.llm, max_output_tokens=max(cfg.llm.max_output_tokens, 500))
+        fast_llm_cfg = replace(cfg.llm, max_output_tokens=max(cfg.llm.max_output_tokens, 1600))
         client = LLMClient(fast_llm_cfg)
         reply = client.complete(system, messages).strip()
-        return reply[:1200] if reply else fallback_body
+        return reply[:2400] if reply else fallback_body
     except LLMError:
         return fallback_body
 
@@ -707,9 +707,9 @@ def generate_live_ai_reply(
     )
     messages = _normalize_chat_messages(recent_history, prompt)
     try:
-        fast_llm_cfg = replace(cfg.llm, max_output_tokens=max(cfg.llm.max_output_tokens, 500))
+        fast_llm_cfg = replace(cfg.llm, max_output_tokens=max(cfg.llm.max_output_tokens, 1600))
         client = LLMClient(fast_llm_cfg)
         reply = client.complete(system, messages).strip()
-        return reply[:1200] if reply else fallback_body
+        return reply[:2400] if reply else fallback_body
     except LLMError:
         return fallback_body

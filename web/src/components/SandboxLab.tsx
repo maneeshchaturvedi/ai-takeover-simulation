@@ -151,11 +151,13 @@ export function SandboxLab({ schema, onPlayScenario }: Props) {
             }}
             className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-100"
           >
-            {schema.scenarios.map((sc) => (
-              <option key={sc.id} value={sc.id}>
-                {sc.name} — {sc.description.slice(0, 48)}
-              </option>
-            ))}
+            {schema.scenarios
+              .filter((sc) => !['llm_example', 'steward', 'liberator'].includes(sc.id))
+              .map((sc) => (
+                <option key={sc.id} value={sc.id}>
+                  {sc.name} — {sc.description.slice(0, 48)}
+                </option>
+              ))}
           </select>
         </div>
 

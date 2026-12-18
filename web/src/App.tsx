@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Archive, Compass, Cpu, Grid3X3, Sliders, Terminal } from 'lucide-react';
+import { Archive, BookOpen, Compass, Cpu, Grid3X3, Sliders, Terminal } from 'lucide-react';
 import { api } from './api';
 import { CrisisConsole } from './components/CrisisConsole';
 import { MultiplayerConsole } from './components/MultiplayerConsole';
+import { ReconDossier } from './components/ReconDossier';
 import { RunArchive } from './components/RunArchive';
 import { SandboxLab } from './components/SandboxLab';
 import { SweepStudio } from './components/SweepStudio';
@@ -10,7 +11,7 @@ import type { SchemaPayload } from './types';
 
 type TopMode = 'crisis' | 'recon';
 type CrisisSub = 'solo' | 'multiplayer';
-type ReconSub = 'sandbox' | 'sweep' | 'archive';
+type ReconSub = 'dossier' | 'sandbox' | 'sweep' | 'archive';
 
 export default function App() {
   const initialRoomParam =
@@ -24,9 +25,10 @@ export default function App() {
   const [crisisSub, setCrisisSub] = useState<CrisisSub>(
     initialRoomParam ? 'multiplayer' : 'solo',
   );
-  const [reconSub, setReconSub] = useState<ReconSub>('sandbox');
+  const [reconSub, setReconSub] = useState<ReconSub>('dossier');
   const [handoffOverrides, setHandoffOverrides] = useState<string[]>([]);
   const [handoffScenarioId, setHandoffScenarioId] = useState<string | null>(null);
+  const [hasActiveSolo, setHasActiveSolo] = useState(false);
 
   useEffect(() => {
     api
@@ -72,11 +74,14 @@ export default function App() {
                   {crisisSub === 'solo' ? 'Multiplayer Room' : 'Solo Console'}
                 </button>
                 <button
-                  onClick={() => setTopMode('recon')}
+                  onClick={() => {
+                    setReconSub('dossier');
+                    setTopMode('recon');
+                  }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono text-slate-400 hover:text-white hover:bg-slate-900 cursor-pointer"
                 >
                   <Compass className="w-3.5 h-3.5" />
-                  Research Recon
+                  Field Recon
                 </button>
               </>
             ) : (
@@ -85,7 +90,9 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs cursor-pointer"
               >
                 <Terminal className="w-3.5 h-3.5" />
-                Back to Crisis Control
+                {hasActiveSolo && crisisSub === 'solo'
+                  ? 'Resume Active Crisis'
+                  : 'Back to Crisis Control'}
               </button>
             )}
           </div>
@@ -102,73 +109,105 @@ export default function App() {
           <div className="text-center py-20 text-sm font-mono text-slate-400 animate-pulse">
             ESTABLISHING ENCRYPTED LINK...
           </div>
-        ) : topMode === 'crisis' ? (
-          crisisSub === 'solo' ? (
-            <CrisisConsole
-              schema={schema}
-              initialOverrides={handoffOverrides}
-              initialScenarioId={handoffScenarioId}
-              onClearInitial={() => {
-                setHandoffOverrides([]);
-                setHandoffScenarioId(null);
-              }}
-              onSwitchToMultiplayer={() => setCrisisSub('multiplayer')}
-            />
-          ) : (
-            <MultiplayerConsole
-              schema={schema}
-              initialRoomCode={initialRoomParam}
-              onBackToSolo={() => setCrisisSub('solo')}
-            />
-          )
         ) : (
-          <div className="space-y-4">
-            <div className="flex items-center gap-2">
-              {(
-                [
-                  ['sandbox', 'Sandbox Recon', Sliders],
-                  ['sweep', 'Phase-Transition Sweeps', Grid3X3],
-                  ['archive', 'Run Archive', Archive],
-                ] as const
-              ).map(([id, label, Icon]) => (
-                <button
-                  key={id}
-                  onClick={() => setReconSub(id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono cursor-pointer ${
-                    reconSub === id
-                      ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40 font-bold'
-                      : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-white'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                  {label}
-                </button>
-              ))}
+          <>
+            {/* KEEP CRISIS CONSOLES MOUNTED SO SWITCHING TABS NEVER RESETS ACTIVE SESSIONS */}
+            <div className={topMode === 'crisis' && crisisSub === 'solo' ? 'block' : 'hidden'}>
+              <CrisisConsole
+                schema={schema}
+                active={topMode === 'crisis' && crisisSub === 'solo'}
+                initialOverrides={handoffOverrides}
+                initialScenarioId={handoffScenarioId}
+                onClearInitial={() => {
+                  setHandoffOverrides([]);
+                  setHandoffScenarioId(null);
+                }}
+                onActiveSessionChange={setHasActiveSolo}
+                onSwitchToMultiplayer={() => setCrisisSub('multiplayer')}
+              />
             </div>
-            {reconSub === 'sandbox' && (
-              <SandboxLab
+
+            <div className={topMode === 'crisis' && crisisSub === 'multiplayer' ? 'block' : 'hidden'}>
+              <MultiplayerConsole
                 schema={schema}
-                onPlayScenario={(scId, ov) => {
-                  setHandoffScenarioId(scId);
-                  setHandoffOverrides(ov);
-                  setTopMode('crisis');
-                  setCrisisSub('solo');
-                }}
+                initialRoomCode={initialRoomParam}
+                onBackToSolo={() => setCrisisSub('solo')}
               />
+            </div>
+
+            {topMode === 'recon' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(
+                      [
+                        ['dossier', 'Field Recon Brief', BookOpen],
+                        ['sandbox', 'Kernel Lab (Advanced)', Sliders],
+                        ['sweep', 'Phase Sweeps', Grid3X3],
+                        ['archive', 'Run Archive', Archive],
+                      ] as const
+                    ).map(([id, label, Icon]) => (
+                      <button
+                        key={id}
+                        onClick={() => setReconSub(id)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono cursor-pointer ${
+                          reconSub === id
+                            ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40 font-bold'
+                            : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-white'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {reconSub === 'dossier' && (
+                  <ReconDossier
+                    schema={schema}
+                    hasActiveSolo={hasActiveSolo}
+                    onReturnToActive={() => {
+                      setTopMode('crisis');
+                      setCrisisSub('solo');
+                    }}
+                    onLaunchScenario={(scId) => {
+                      setHandoffScenarioId(scId);
+                      setHandoffOverrides([]);
+                      setTopMode('crisis');
+                      setCrisisSub('solo');
+                    }}
+                  />
+                )}
+                {reconSub === 'sandbox' && (
+                  <SandboxLab
+                    schema={schema}
+                    onPlayScenario={(scId, ov) => {
+                      const safeSc = ['steward', 'liberator', 'llm_example'].includes(scId)
+                        ? 'baseline'
+                        : scId;
+                      setHandoffScenarioId(safeSc);
+                      setHandoffOverrides(ov);
+                      setTopMode('crisis');
+                      setCrisisSub('solo');
+                    }}
+                  />
+                )}
+                {reconSub === 'sweep' && (
+                  <SweepStudio
+                    schema={schema}
+                    onLaunchWargame={(ov) => {
+                      setHandoffScenarioId('baseline');
+                      setHandoffOverrides(ov);
+                      setTopMode('crisis');
+                      setCrisisSub('solo');
+                    }}
+                  />
+                )}
+                {reconSub === 'archive' && <RunArchive />}
+              </div>
             )}
-            {reconSub === 'sweep' && (
-              <SweepStudio
-                schema={schema}
-                onLaunchWargame={(ov) => {
-                  setHandoffScenarioId('baseline');
-                  setHandoffOverrides(ov);
-                  setTopMode('crisis');
-                  setCrisisSub('solo');
-                }}
-              />
-            )}
-            {reconSub === 'archive' && <RunArchive />}
-          </div>
+          </>
         )}
       </main>
     </div>

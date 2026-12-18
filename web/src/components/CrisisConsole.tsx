@@ -35,9 +35,11 @@ import { EndingModal } from './EndingModal';
 
 interface Props {
   schema: SchemaPayload;
+  active?: boolean;
   initialOverrides?: string[];
   initialScenarioId?: string | null;
   onClearInitial?: () => void;
+  onActiveSessionChange?: (active: boolean) => void;
   onSwitchToMultiplayer: () => void;
 }
 
@@ -74,9 +76,11 @@ function fmtClock(sec: number): string {
 
 export function CrisisConsole({
   schema,
+  active = true,
   initialOverrides,
   initialScenarioId,
   onClearInitial,
+  onActiveSessionChange,
   onSwitchToMultiplayer,
 }: Props) {
   // 4-step story-card briefing flow (replaces complex multi-column setup!)
@@ -119,6 +123,19 @@ export function CrisisConsole({
       setEndingPopupOpen(true);
     }
   }, []);
+
+  useEffect(() => {
+    onActiveSessionChange?.(Boolean(session));
+  }, [session, onActiveSessionChange]);
+
+  // When a specific scenario is explicitly handed off from Field Recon, jump to Step 1
+  useEffect(() => {
+    if (!initialScenarioId) return;
+    setWorldMode('preset');
+    setScenarioId(initialScenarioId);
+    setSession(null);
+    setStep(1);
+  }, [initialScenarioId]);
 
   const launchSolo = async () => {
     setBusy(true);
@@ -218,9 +235,9 @@ export function CrisisConsole({
     }
   };
 
-  // Dynamic 10m -> 2m AI leverage countdown clock
+  // Dynamic 10m -> 2m AI leverage countdown clock (pauses automatically when tab is hidden)
   useEffect(() => {
-    if (!session || session.finished || !timedMode || busy) return;
+    if (!active || !session || session.finished || !timedMode || busy) return;
     const id = window.setInterval(() => {
       setRemainingSec((prev) => {
         if (prev <= 1) {
@@ -234,7 +251,7 @@ export function CrisisConsole({
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [session, timedMode, busy, transmitDirective]);
+  }, [active, session, timedMode, busy, transmitDirective]);
 
   // ------------------------------------------------------------------ 4-CARD GUIDED BRIEFING SETUP
   if (!session) {

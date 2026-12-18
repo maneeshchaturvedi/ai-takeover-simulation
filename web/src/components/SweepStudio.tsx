@@ -138,11 +138,13 @@ export function SweepStudio({ schema, onLaunchWargame }: Props) {
               onChange={(e) => setScenarioId(e.target.value)}
               className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs"
             >
-              {schema.scenarios.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
+              {schema.scenarios
+                .filter((s) => !['llm_example', 'steward', 'liberator'].includes(s.id))
+                .map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
             </select>
           </div>
 

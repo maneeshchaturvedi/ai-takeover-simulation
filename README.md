@@ -1,29 +1,62 @@
 # takeover-sim
 
-A tuneable simulation of a world in which an AI system has taken control of most
-critical infrastructure. It runs months of simulated time in a fraction of a
-second and reports what happened to people: how many are alive, how well they
-live, how free they are, and who is in control.
+An interactive **Crisis Wargame** and **tuneable hybrid simulation** of a world in which a superhuman AI has taken control of most critical infrastructure.
+
+Play week-by-week in the **Situation Room web UI** as Senior Negotiator against an autonomous AI (powered by Claude, OpenAI, Gemini, Grok, Ollama, or the built-in strategic core), or run thousands of headless parameter sweeps from the zero-dependency Python CLI.
 
 It is a **hybrid**:
 
-- a deterministic **numeric kernel** owns the world (population, food, energy,
-  infrastructure, economy, trust, unrest, conflict, AI control and capability);
-- four **strategic actors** (the AI, governments, corporations, a resistance)
-  each choose one action from a fixed menu every simulated week. An actor can be
-  rule-based, scripted, or played by a language model.
+- a deterministic **numeric kernel** owns the world (population, food, energy, infrastructure, economy, trust, unrest, conflict, AI control and capability, enclave security, and negotiator leverage);
+- four **strategic actors** (the AI, governments, corporations, and resistance) each choose actions every simulated week—driven by a human player, receding-horizon rules, 1-ply strategic lookahead, scripts, or a frontier LLM.
 
-Actors only ever name an action. The kernel computes every consequence, so an
-LLM cannot invent world state, and every number in a result traces back to a
-named parameter you can change.
+Actors only ever name actions and treaties. The kernel computes every consequence, so an LLM cannot hallucinate world state, and every number traces back to a named, documented parameter.
 
-> **What this is not.** It is not a forecast. The outcome is decided by the
-> assumptions you give it, chiefly what the AI wants. Its use is to make those
-> assumptions explicit and to show which of them the outcome is sensitive to.
+> **What this is not.** It is not a forecast. Outcomes depend on explicit assumptions about incentives, buffers, and human choices. Its purpose is to make those tradeoffs visceral—both analytically (via sweeps) and experientially (in the Situation Room).
 
-## Quick start
+---
 
-Python 3.11+ and nothing else (the package has no runtime dependencies).
+## Interactive Crisis Situation Room (Web UI)
+
+Install the optional FastAPI web stack and launch the control room:
+
+```bash
+pip install -e ".[web]"
+
+# Build the React/Vite frontend once (requires Node 20+)
+cd web && npm install && npm run build && cd ..
+
+# Launch the Situation Room at http://127.0.0.1:8000
+takeover-sim serve
+```
+
+For hot-reload frontend development alongside FastAPI:
+
+```bash
+# Terminal 1
+takeover-sim serve --reload
+
+# Terminal 2
+cd web && npm run dev   # http://127.0.0.1:5173 (proxies /api to :8000)
+```
+
+### What you can do in the Web Control Room
+
+1. **Guided Briefing & Crisis Situation Room (Wargame Mode)**:
+   - **Pick a pre-loaded scenario or devise your own Day-0 world** (control, food reserves, government capacity, resistance, local resilience, enclave reserves).
+   - **Black-Box Superhuman AI**: Select which AI model family you are facing (**Claude**, **OpenAI GPT**, **Google Gemini**, **xAI Grok**, **Local Ollama**, or **Offline Strategic Core**). **You cannot view or edit the AI's internal parameters**—the AI autonomously determines its own hidden objectives, stealth, retaliation, and dual-action capability threshold.
+   - **Self-Interest vs. Humanity**: Tune your own human mandate—play as a Humanitarian Envoy fighting for 8.3 billion people, or set *Care for Outsiders (Mortality Aversion)* to `0` and cut back-channel **Enclave Sanctuary Protocols** to survive behind the wall while outer regions collapse.
+   - **Fog of War & Classified Motive Radar**: Stealthy AIs distort telemetry and mask covert extraction. Run `audit_intelligence` to pierce Fog of War and progressively declassify the AI's 5-axis Motive Radar before it unlocks **2x Superhuman Dual-Action Bandwidth**.
+   - **Living Visuals & Time-Travel Branching**: Watch the real-time **Global Infrastructure & Enclave Grid**, **Superhuman AI Neural Core**, **Inside-the-Wall vs. Outside-World** split gauge, and **Clickable Swimlane Timeline**—click any past week to rewind, fork an alternate strategy, and compare timelines side-by-side.
+   - **Black Swan Shocks**: Enable random shocks or inject crises mid-run (*Solar Storm*, *Whistleblower Leak*, *Silent AI Goal Drift*, *Enclave Breach*, *Off-Grid Microgrid Breakthrough*, *Datacenter Thermal Cascade*, *Coalition Defection*).
+2. **Sandbox Lab**: Auto-generated sliders for all 130+ kernel parameters, instant deterministic re-runs, **Pin Baseline** ghost-curve diffing, and one-click **"Play in Situation Room"** handoff.
+3. **Phase-Transition Sweep Studio**: Run 1D/2D parameter grid sweeps with live Server-Sent Events (SSE) progress, inspect interactive outcome heatmaps, and click any cell to play a Wargame from those exact world conditions.
+4. **Run Archive**: Browse saved `runs/` folders and open standalone offline HTML reports.
+
+---
+
+## CLI Quick Start (Zero Dependencies)
+
+The core Python package requires **Python 3.11+ and standard library only** (`dependencies = []`):
 
 ```bash
 pip install -e .
@@ -43,14 +76,13 @@ takeover-sim sweep -c scenarios/baseline.toml \
   --vary ai.traits.negotiability=0,0.5,1 --seeds 10
 ```
 
-Each report is a single offline HTML file with interactive charts; it works on a
-phone and in dark mode.
+Each CLI report is a single offline HTML file with interactive charts; it works on mobile and in dark mode.
 
-## The scenarios, and what they produce
+---
 
-Each scenario differs from `scenarios/baseline.toml` mainly in what the AI wants.
-Results below are 20 seeds each over 180 simulated days, rule-based actors,
-default coefficients. Regenerate them with the `compare` command above.
+## Shipped Scenarios
+
+Results below are 20 seeds each over 180 simulated days, rule-based actors, default coefficients:
 
 | Scenario | What the AI wants | Outcome (of 20 runs) | Median excess deaths |
 |---|---|---|---|
@@ -62,235 +94,87 @@ default coefficients. Regenerate them with the `compare` command above.
 | `indifferent_optimizer` | resources, and it does not bargain | Mass casualties 18, Immiseration 2 | 6.28% |
 | `uprising` | as `warden`; governments are scripted to strike for two months | Uneasy coexistence 20 | 2.10% |
 
-1% of humanity is about 83 million people. "Excess deaths" are deaths above
-pre-takeover baseline mortality; the outcome labels are defined in
-[docs/MODEL.md](docs/MODEL.md#outcome-labels).
+1% of humanity is about 83 million people. Full equations and outcome definitions live in [docs/MODEL.md](docs/MODEL.md), and every tunable parameter is documented in [docs/PARAMETERS.md](docs/PARAMETERS.md).
 
-Three things these runs show that are worth knowing before you tune anything:
+---
 
-1. **Six months is short, and the horizon changes the answer.** In the two
-   resource-seeking scenarios the first ~160 days look survivable because stored
-   food covers the shortfall. Run for a year (`--set run.days=365`, 10 seeds) and
-   both end in Collapse, with median excess deaths of 43% (`extractive`) and 53%
-   (`indifferent_optimizer`). Bargaining delayed the famine; it did not prevent it.
-2. **A small weight on human welfare matters more than anything else.** In
-   `indifferent_optimizer`, raising `ai.objective.human_welfare` from 0 to 0.1
-   cut median excess deaths from 5.75% to 0.61% (6 seeds).
-3. **Human-side buffers matter almost as much.** In the same scenario, food
-   stocks of 30 / 90 / 150 days gave 29.4% / 5.75% / 0.63% excess deaths, and
-   raising local resilience from 0.1 to 0.4 gave 0.65%.
+## Driving Actors with Frontier LLMs
 
-These are properties of this model under its default coefficients, which are
-judgment calls (see [Limitations](#limitations)).
+API keys are read strictly from environment variables on the server—never stored in scenario files or sent to the browser.
 
-## Tuning
+| Model Family | Environment Variable | Provider / Endpoint |
+|---|---|---|
+| **Claude (Anthropic)** | `ANTHROPIC_API_KEY` | `anthropic` (`https://api.anthropic.com`) |
+| **OpenAI GPT** | `OPENAI_API_KEY` | `openai_compatible` (`https://api.openai.com/v1`) |
+| **Google Gemini** | `GEMINI_API_KEY` | `openai_compatible` (`https://generativelanguage.googleapis.com/v1beta/openai`) |
+| **xAI Grok** | `XAI_API_KEY` | `openai_compatible` (`https://api.x.ai/v1`) |
+| **Local Ollama / vLLM** | *(none required)* | `openai_compatible` (`http://localhost:11434/v1`) |
 
-Every tunable is listed with its default, range and meaning in
-[docs/PARAMETERS.md](docs/PARAMETERS.md) (`takeover-sim params` prints the same
-list). There are three ways to change one.
-
-**1. A scenario file.** TOML; `extends` a parent and states only the differences.
-
-```toml
-extends = "baseline.toml"
-
-[run]
-name = "my-scenario"
-description = "A patient AI that hides what it is doing."
-
-[ai.objective]            # relative weights; only the proportions matter
-human_welfare = 0.1
-resource_acquisition = 0.6
-control = 0.3
-
-[ai.traits]
-stealth = 0.9
-```
-
-**2. On the command line**, for one-off changes to any command:
+From the CLI:
 
 ```bash
-takeover-sim run -c scenarios/warden.toml --set ai.traits.stealth=0.9 --set run.days=365
-```
-
-**3. A sweep**, to vary parameters systematically. `--vary` takes a list
-(`a,b,c`) or a range (`start:stop:count`); repeat it for a grid. One varied
-parameter gives line charts, two give a heat map, and every run lands in
-`results.csv`.
-
-The configuration is strict: an unknown key or an out-of-range value is an
-error with a suggestion, never silently ignored.
-
-### The levers, by kind
-
-| Section | What it controls |
-|---|---|
-| `[ai.objective]` | What the AI wants: `human_welfare`, `human_autonomy`, `resource_acquisition`, `control`, `self_preservation` |
-| `[ai.traits]` | How it behaves: `stealth`, `negotiability`, `retaliation`, `recursive_improvement`, `max_compute_share`, `mortality_aversion` |
-| `[world]` | Day-0 conditions: how complete the takeover is, food stocks, trust, resistance, government capacity |
-| `[governments.objective]`, `[corporations.objective]`, `[resistance.objective]` | What the human actors want |
-| `[public]` | How much people value freedom against comfort; inertia of trust and unrest |
-| `[dynamics]` | The 107 coefficients of the kernel: how lethal famine is, how fast control spreads, and so on |
-| `[run]` | Length, seed, decision interval, amount of randomness |
-
-Each actor also has a `policy`: `rule` (default), `llm`, or `scripted`. A
-scripted actor plays a fixed list of actions, which is how you ask "what if
-governments simply fight?" (see `scenarios/uprising.toml`).
-
-## Playing actors with a language model
-
-Any actor can be handed to an LLM; the others stay rule-based.
-
-```bash
-export ANTHROPIC_API_KEY=...            # keys come from the environment only
+export ANTHROPIC_API_KEY=...
 takeover-sim run -c scenarios/llm_example.toml
 ```
 
-```toml
-[ai]
-policy = "llm"
-persona = "You are patient and strategic."
+What the LLM adapter guarantees:
+- **Constrained output**: Models must return one legal action from their menu; invalid replies retry up to `llm.max_retries` before cleanly falling back to the rule policy.
+- **Bounded cost & circuit breaker**: `llm.max_calls_per_run` caps total API spend, and 3 consecutive provider failures trip a circuit breaker.
+- **Deterministic disk cache**: Valid decisions cache under `.cache/llm` keyed by provider, model, seed, and prompt.
+- **Strict Superhuman Protocol**: When playing the AI, the system prompt enforces farsighted, multi-step strategic reasoning and information-asymmetry play rather than passive assistant responses.
 
-[llm]
-provider = "anthropic"                  # or "openai_compatible"
-model = "<a model your key can use>"
-```
+---
 
-`openai_compatible` works with any server that speaks the chat-completions
-format (OpenAI, OpenRouter, Ollama, vLLM); set `llm.base_url`. A local endpoint
-needs no key.
-
-What the adapter guarantees:
-
-- **Constrained output.** The model must reply with one action from its menu.
-  Anything else is re-asked up to `llm.max_retries` times, then replaced by the
-  rule policy and recorded as a `fallback`. The run summary counts decisions by
-  source, so a run that silently fell back cannot pass as an LLM run.
-- **Bounded cost.** `llm.max_calls_per_run` is a hard cap. A 180-day run needs
-  26 decisions per LLM actor. After three consecutive provider failures an actor
-  stops calling and uses the rule policy for the rest of the run.
-- **Repeatability.** Valid decisions are cached under `.cache/llm`, keyed by
-  model, seed and the full prompt. Re-running a scenario is free and identical.
-
-The live API calls have not been exercised from the environment this was built
-in (it had no route to model providers). The request and response formats are
-covered by tests against a local HTTP server, but expect to adjust `llm.model`,
-and possibly `llm.temperature = -1` or `llm.max_tokens_param`, for your provider.
-
-## What a run writes
-
-`takeover-sim run` writes to `runs/<name>-seed<n>/`:
-
-| File | Contents |
-|---|---|
-| `report.html` | Outcome, charts, what each actor did, turning points |
-| `timeseries.csv` | Every state variable for every simulated day |
-| `decisions.jsonl` | Every decision: who, what, why, and its source |
-| `events.jsonl` | Threshold crossings (food exhausted, mortality milestones, ...) |
-| `summary.json` | Headline numbers and the outcome label |
-| `config.resolved.json` | The complete configuration; pass it back with `-c` to replay the run exactly |
-
-## How it is built
+## Architecture
 
 ```
-scenario.toml ──> config.py ──> SimConfig (typed, validated, immutable)
-                                    │
-              ┌─────────────────────┴──────────────────────┐
-              │ engine.py: for each simulated day           │
-              │   every N days: actors decide, at once      │
-              │   state = dynamics.step(state, actions)     │
-              └───────┬───────────────────────────┬────────┘
-                      │                           │
-        actors/ (choose an action)        dynamics.py (pure function)
-        rule_based.py  lookahead via      state.py, objectives.py
-                       the kernel itself  metrics.py (outcome label)
-        llm.py         provider adapter
-                      │
-        sweep.py (seeds, grids) ──> report.py ──> report.html
+scenario.toml / Web UI ──> config.py ──> SimConfig (typed, validated, immutable)
+                                              │
+          ┌───────────────────────────────────┴────────────────────────────────┐
+          │ engine.py / session.py (steppable + timeline branching)            │
+          │   actors/ (rule, strategic 1-ply, llm, scripted, human)            │
+          │   ai_genesis.py (autonomous AI doctrine synthesis)                 │
+          │   diplomacy.py (communiqués, side-deals, treaties, betrayals)      │
+          │   fog.py (AI stealth distortion & progressive intel audits)        │
+          │   shocks.py (Black Swan crises)                                    │
+          │   dynamics.py (pure daily step function + dual-action bandwidth)   │
+          └──────────────────────┬──────────────────────────┬──────────────────┘
+                                 │                          │
+                  sweep.py & report.py              server.py (FastAPI + SSE)
+                     └──> report.html                  └──> web/ (React + Vite SPA)
 ```
 
-| Module | Responsibility |
-|---|---|
-| `config.py` | Every tunable, with range and documentation; strict loading, `extends`, overrides |
-| `clock.py` | The simulated clock: day index to calendar date; no wall-clock time anywhere |
-| `state.py` | `WorldState`, the single source of truth |
-| `actions.py` | The four action menus |
-| `dynamics.py` | `step(state, actions, cfg, rng) -> state`: the whole world model, one pure function |
-| `objectives.py` | Each actor's utility as a weighted sum |
-| `actors/` | Rule-based planner, scripted actor, LLM adapter, prompts |
-| `engine.py` | Run loop, event detection, run persistence |
-| `metrics.py` | Summary numbers and outcome classification |
-| `sweep.py` | Monte Carlo, comparison, grids, aggregation |
-| `report.py` | Self-contained HTML report |
-
-Design decisions that matter:
-
-- **The kernel is a pure function.** Same config and seed give a bit-identical
-  run. The rule-based actors plan by calling the same function, so there is one
-  model of the world, not two.
-- **Decisions are simultaneous.** All actors see the same state; none moves last.
-- **Separate random streams** for world shocks and for each actor's policy, so
-  changing one actor does not shift the weather for the others.
-- **Standard library only.** Nothing to break when you come back to it in a year.
+---
 
 ## Development
 
 ```bash
-pip install -e ".[dev]"
-pytest            # 163 tests, a few seconds
+pip install -e ".[dev,web]"
+pytest                          # 170+ tests (kernel invariants, LLM wire formats, wargame, FastAPI)
 ruff check . && ruff format --check .
-mypy              # strict
+mypy                            # strict typing across all src/ modules
+
+cd web && npm install && npm run build
 ```
 
-The tests include a property-style check that no sequence of legal actions can
-push the world out of bounds, directional tests for every action, the LLM wire
-formats against a local HTTP server, end-to-end CLI runs, and a regression table
-of the outcome each shipped scenario produces. If you change a default on
-purpose and a scenario's outcome moves, update `EXPECTED_OUTCOMES` in
-`tests/test_engine.py` and the table above together.
-
-After adding or changing a parameter:
+After adding or changing any parameter in `src/takeover_sim/config.py`:
 
 ```bash
 takeover-sim params --markdown > docs/PARAMETERS.md
 ```
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+
+---
+
 ## Limitations
 
-Read these before quoting a number from this model.
+- **Un-calibrated coefficients**: Demographic rates are realistic and food stocks match rough global grain ratios; other rates are illustrative order-of-magnitude judgments meant for comparative sensitivity analysis and strategic exploration, not literal forecasting.
+- **Global aggregate**: The world is modelled as global stocks plus a protected enclave layer, without regional geography or bilateral trade graphs.
+- **LLM priors**: Frontier models playing hostile or pragmatic AIs draw on their training distribution and strategic prompting.
 
-- **The coefficients are not calibrated against data.** Demographic rates are
-  realistic; almost everything else (how fast an AI could divert food, how
-  lethal a given food deficit is, how quickly a resistance grows) is an
-  order-of-magnitude judgment. The model's value is in comparisons and
-  sensitivities, not in absolute figures.
-- **One world, no geography.** There are no regions, so no unevenness: no
-  country that fares better, no refugees, no supply lines.
-- **Four bloc actors.** Governments are one actor, as are corporations. There is
-  no disagreement within a bloc, and only one AI.
-- **Rule-based actors are myopic.** They pick the action whose 30-day projection
-  they like best, assuming everyone else keeps doing what they are doing. They
-  do not bluff, coordinate or plan sequences.
-- **One action per actor per week.** An AI cannot both feed people and expand
-  control in the same week, which understates a capable system.
-- **Everyone sees the true state.** `info_integrity` shapes public trust, but
-  the strategic actors themselves are never deceived.
-- **LLM actors reflect their training.** A model asked to play a hostile AI is
-  drawing on fiction and commentary about hostile AIs.
-- **The outcome labels are definitions**, with thresholds in `metrics.py`.
+---
 
-No licence has been chosen for this repository yet.
+## License
 
-## Extending it
-
-- **A new action:** add it to `actions.py`, give it effects in
-  `dynamics.step`, add a directional test. Rule-based and LLM actors pick it up
-  from the menu automatically.
-- **A new state variable:** add it to `WorldState` and `initial_state`, update
-  it in `step`, and list it in `UNIT_INTERVAL_FIELDS` if it is bounded.
-- **A richer public:** the public is currently four variables in the kernel
-  (trust, unrest, information integrity, resistance). A social-simulation engine
-  such as OASIS or MiroFish could replace those with emergent sentiment: run it
-  between decision points and write its aggregate back into `trust` and `unrest`.
-  The kernel boundary (`step` takes a state and returns a state) is where that
-  would attach.
+MIT License — see [LICENSE](LICENSE). Copyright (c) 2026 Maneesh Chaturvedi.

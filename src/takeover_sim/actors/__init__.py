@@ -6,18 +6,27 @@ import random
 
 from takeover_sim.actors.base import Actor, Decision, Observation
 from takeover_sim.actors.llm import DecisionCache, LLMActor, LLMClient
-from takeover_sim.actors.rule_based import RuleActor, ScriptedActor
+from takeover_sim.actors.rule_based import (
+    HumanActor,
+    RuleActor,
+    ScriptedActor,
+    StrategicActor,
+    choose_ai_secondary,
+)
 from takeover_sim.config import ACTOR_NAMES, SimConfig
 
 __all__ = [
     "Actor",
     "Decision",
+    "HumanActor",
     "LLMActor",
     "LLMClient",
     "Observation",
     "RuleActor",
     "ScriptedActor",
+    "StrategicActor",
     "build_actors",
+    "choose_ai_secondary",
     "stream",
 ]
 
@@ -41,11 +50,16 @@ def build_actors(cfg: SimConfig, client: LLMClient | None = None) -> dict[str, A
     cache = DecisionCache(cfg.llm.cache_dir) if cfg.llm.cache_dir else None
     for name in ACTOR_NAMES:
         policy = cfg.actor(name).policy
-        rule = RuleActor(name, cfg, stream(cfg.run.seed, f"policy:{name}"))
+        policy_rng = stream(cfg.run.seed, f"policy:{name}")
+        rule = RuleActor(name, cfg, policy_rng)
         if policy == "rule":
             actors[name] = rule
+        elif policy == "strategic":
+            actors[name] = StrategicActor(name, cfg, policy_rng)
         elif policy == "scripted":
             actors[name] = ScriptedActor(name, cfg)
+        elif policy == "human":
+            actors[name] = HumanActor(name)
         else:
             if client is None:
                 client = LLMClient(cfg.llm)

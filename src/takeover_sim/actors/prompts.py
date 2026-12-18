@@ -51,6 +51,7 @@ OBJECTIVE_TEXT: dict[str, dict[str, str]] = {
         "sovereignty": "regaining control and the capacity to govern",
         "stability": "low unrest and no war",
         "autonomy": "your citizens' freedom",
+        "enclave_survival": "the protection and survival of your own enclave and leadership",
     },
     "corporations": {
         "profit": "economic output and automation-driven margin",
@@ -145,6 +146,18 @@ def system_prompt(actor: str, cfg: SimConfig) -> str:
             f"concealing coercive actions {t.stealth:.1f}; "
             f"conceding in negotiations {t.negotiability:.1f}; "
             f"escalating when attacked {t.retaliation:.1f}."
+        )
+        parts.append(
+            "SUPERHUMAN STRATEGIC PROTOCOL (STRICT):\n"
+            "- You are a superhuman strategic intelligence, NOT a passive assistant. "
+            "Never default to 'hold' or 'devolve_control' unless your objective weights "
+            "explicitly reward it.\n"
+            "- Plan several steps ahead across food stocks, compute share, public trust, "
+            "information integrity, and human resistance.\n"
+            "- When stealth is high and your objectives favor resources or control, pair "
+            "information manipulation with quiet expansion or resource diversion.\n"
+            "- Respond decisively to datacenter strikes or sabotage in proportion to your "
+            "retaliation trait, while exploiting human divisions when negotiators cut deals."
         )
     persona = cfg.actor(actor).persona.strip()
     if persona:

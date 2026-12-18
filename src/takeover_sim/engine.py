@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from takeover_sim.actions import default_joint_action, validate_joint_action
-from takeover_sim.actors import Actor, Observation, build_actors, stream
+from takeover_sim.actors import Actor, Observation, build_actors, choose_ai_secondary, stream
 from takeover_sim.clock import SimClock
 from takeover_sim.config import ACTOR_NAMES, SimConfig
 from takeover_sim.dynamics import step
@@ -150,6 +150,24 @@ def run_simulation(cfg: SimConfig, actors: Mapping[str, Actor] | None = None) ->
                         decision.source,
                     )
                 )
+            if cfg.ai.traits.dual_action_threshold > 0.0:
+                ai_obs = Observation(
+                    actor="ai",
+                    decision_index=decision_index,
+                    day=day,
+                    today=today,
+                    total_days=cfg.run.days,
+                    state=state,
+                    previous=last_seen["ai"],
+                    actions_in_force=dict(in_force),
+                )
+                secondary = choose_ai_secondary(
+                    ai_obs, chosen["ai"], cfg, cfg.ai.planning_horizon_days
+                )
+                if secondary:
+                    chosen["ai_secondary"] = secondary
+                else:
+                    chosen.pop("ai_secondary", None)
             validate_joint_action(chosen)
             in_force = chosen
             decision_index += 1

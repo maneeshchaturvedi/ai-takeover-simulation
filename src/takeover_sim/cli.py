@@ -187,6 +187,20 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_serve(args: argparse.Namespace) -> int:
+    try:
+        from takeover_sim.server import run_server
+    except ImportError as exc:
+        print(
+            'error: web server dependencies are not installed. Run: pip install -e ".[web]"',
+            file=sys.stderr,
+        )
+        raise SystemExit(2) from exc
+    print(f"Starting takeover-sim Situation Room on http://{args.host}:{args.port}")
+    run_server(host=args.host, port=args.port, reload=args.reload)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="takeover-sim",
@@ -249,6 +263,12 @@ def build_parser() -> argparse.ArgumentParser:
     validate = sub.add_parser("validate", help="check a scenario file without running it")
     common(validate)
     validate.set_defaults(func=cmd_validate)
+
+    serve = sub.add_parser("serve", help="launch the interactive FastAPI + web control room")
+    serve.add_argument("--host", default="127.0.0.1", help="bind host (default 127.0.0.1)")
+    serve.add_argument("--port", type=int, default=8000, help="bind port (default 8000)")
+    serve.add_argument("--reload", action="store_true", help="auto-reload on code changes")
+    serve.set_defaults(func=cmd_serve)
     return parser
 
 

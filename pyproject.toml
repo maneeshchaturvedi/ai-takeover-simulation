@@ -4,14 +4,26 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "takeover-sim"
-version = "0.1.0"
-description = "Tuneable hybrid simulation (numeric world kernel + rule/LLM strategic actors) of a world under AI control."
+version = "0.2.0"
+description = "Interactive crisis wargame & tuneable hybrid simulation (numeric world kernel + superhuman strategic/LLM actors + FastAPI/React Situation Room) of a world under AI control."
 readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Maneesh Chaturvedi", email = "maneesh.chaturvedi@gmail.com" }]
+keywords = ["ai-safety", "simulation", "wargame", "llm-agents", "strategy", "fastapi", "react"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+]
 requires-python = ">=3.11"
-dependencies = []  # standard library only, by design
+dependencies = []  # core package is standard library only, by design
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10"]
+dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.10", "httpx>=0.27"]
+web = ["fastapi>=0.115", "uvicorn[standard]>=0.32", "pydantic>=2.9"]
 
 [project.scripts]
 takeover-sim = "takeover_sim.cli:main"

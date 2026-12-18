@@ -35,6 +35,8 @@ class WorldState:
     conflict: float
     resilience: float
     hardening: float
+    enclave_security: float = 0.55
+    negotiator_leverage: float = 0.50
 
     # diagnostics of the most recent day
     food_adequacy: float = 1.0  # rations actually eaten, 1 = full
@@ -91,6 +93,8 @@ UNIT_INTERVAL_FIELDS: tuple[str, ...] = (
     "conflict",
     "resilience",
     "hardening",
+    "enclave_security",
+    "negotiator_leverage",
     "food_adequacy",
     "health_service",
 )
@@ -122,6 +126,8 @@ def initial_state(cfg: SimConfig) -> WorldState:
         conflict=w.conflict,
         resilience=w.resilience,
         hardening=w.hardening,
+        enclave_security=w.enclave_security,
+        negotiator_leverage=w.negotiator_leverage,
     )
     ratio = human_energy_ratio(state, default_joint_action(), cfg)
     state.health_service = min(1.0, state.infrastructure * ratio**0.5)

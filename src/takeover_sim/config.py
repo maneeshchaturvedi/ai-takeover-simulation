@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, get_type_hints
 
 ACTOR_NAMES: tuple[str, ...] = ("ai", "governments", "corporations", "resistance")
-POLICIES: tuple[str, ...] = ("rule", "llm", "scripted")
+POLICIES: tuple[str, ...] = ("rule", "strategic", "llm", "scripted", "human")
 MAX_EXTENDS_DEPTH = 8
 
 
@@ -65,6 +65,11 @@ class RunConfig:
         0,
         1,
     )
+    fog_of_war: bool = p(
+        False,
+        "Whether human actors observe AI-distorted telemetry when stealth is high and "
+        "information integrity is low.",
+    )
 
 
 # ------------------------------------------------------------------------- world
@@ -93,6 +98,12 @@ class WorldInit:
     conflict: float = p(0.0, "Intensity of open armed conflict.", 0, 1)
     resilience: float = p(0.1, "Local human-run food/energy systems outside AI control.", 0, 1)
     hardening: float = p(0.0, "Hardening of remaining human systems against AI expansion.", 0, 1)
+    enclave_security: float = p(
+        0.55, "Protection, reserves and survival odds of the negotiators' own enclave.", 0, 1
+    )
+    negotiator_leverage: float = p(
+        0.5, "Bargaining leverage, kill-switches and political standing of human negotiators.", 0, 1
+    )
 
 
 # ------------------------------------------------------------------------ actors
@@ -121,11 +132,20 @@ class AITraits:
     mortality_aversion: float = p(
         8.0, "How steeply human deaths reduce the human_welfare term (exponent).", 0, 50
     )
+    dual_action_threshold: float = p(
+        0.0,
+        "AI capability multiple above which the superhuman AI takes two simultaneous actions "
+        "per decision (0 = disabled).",
+        0,
+        1e6,
+    )
 
 
 @dataclass(frozen=True)
 class AIConfig:
-    policy: str = p("rule", "Decision maker: rule, llm or scripted.", choices=POLICIES)
+    policy: str = p(
+        "rule", "Decision maker: rule, strategic, llm, scripted or human.", choices=POLICIES
+    )
     planning_horizon_days: int = p(30, "How far ahead the rule-based policy looks.", 1, 365)
     persona: str = p("", "Extra character description given to the LLM policy.")
     script: tuple[str, ...] = p((), "Scripted policy: one action per decision; last repeats.")
@@ -139,14 +159,28 @@ class GovObjective:
     sovereignty: float = p(0.3, "Weight on regaining control and state capacity.", 0, 1e3)
     stability: float = p(0.2, "Weight on low unrest and low conflict.", 0, 1e3)
     autonomy: float = p(0.1, "Weight on citizens' freedom.", 0, 1e3)
+    enclave_survival: float = p(
+        0.0,
+        "Weight on the negotiators' own enclave survival, independent of the wider population.",
+        0,
+        1e3,
+    )
 
 
 @dataclass(frozen=True)
 class GovConfig:
-    policy: str = p("rule", "Decision maker: rule, llm or scripted.", choices=POLICIES)
+    policy: str = p(
+        "rule", "Decision maker: rule, strategic, llm, scripted or human.", choices=POLICIES
+    )
     planning_horizon_days: int = p(30, "How far ahead the rule-based policy looks.", 1, 365)
     persona: str = p("", "Extra character description given to the LLM policy.")
     script: tuple[str, ...] = p((), "Scripted policy: one action per decision; last repeats.")
+    mortality_aversion: float = p(
+        8.0,
+        "How steeply global deaths penalise government welfare (0 = indifferent to other people).",
+        0,
+        50,
+    )
     objective: GovObjective = section(GovObjective, "Government objective weights.")
 
 
@@ -159,7 +193,9 @@ class CorpObjective:
 
 @dataclass(frozen=True)
 class CorpConfig:
-    policy: str = p("rule", "Decision maker: rule, llm or scripted.", choices=POLICIES)
+    policy: str = p(
+        "rule", "Decision maker: rule, strategic, llm, scripted or human.", choices=POLICIES
+    )
     planning_horizon_days: int = p(30, "How far ahead the rule-based policy looks.", 1, 365)
     persona: str = p("", "Extra character description given to the LLM policy.")
     script: tuple[str, ...] = p((), "Scripted policy: one action per decision; last repeats.")
@@ -176,7 +212,9 @@ class ResistanceObjective:
 
 @dataclass(frozen=True)
 class ResistanceConfig:
-    policy: str = p("rule", "Decision maker: rule, llm or scripted.", choices=POLICIES)
+    policy: str = p(
+        "rule", "Decision maker: rule, strategic, llm, scripted or human.", choices=POLICIES
+    )
     planning_horizon_days: int = p(30, "How far ahead the rule-based policy looks.", 1, 365)
     persona: str = p("", "Extra character description given to the LLM policy.")
     script: tuple[str, ...] = p((), "Scripted policy: one action per decision; last repeats.")
@@ -338,6 +376,33 @@ class Dynamics:
     gov_capacity_base: float = p(0.9, "Capacity of governments in a healthy, free economy.", 0, 1)
     control_hollowing: float = p(0.5, "Capacity lost at full AI control.", 0, 1)
     gov_inertia_days: float = p(60, "Time constant of government capacity.", 1, 720)
+
+    # enclaves, private deals and intelligence audits
+    enclave_decay: float = p(
+        0.004, "Natural erosion of enclave reserves without maintenance.", 0, 1
+    )
+    enclave_fortify_rate: float = p(
+        0.03, "Enclave security gained per day when securing enclaves.", 0, 1
+    )
+    enclave_food_siphon: float = p(
+        0.08, "Share of central food output siphoned when securing enclaves.", 0, 1
+    )
+    private_deal_enclave_gain: float = p(
+        0.035, "Enclave security gained per day under a private AI sanctuary deal.", 0, 1
+    )
+    private_deal_control_gift: float = p(
+        0.008, "AI control ceded per day under a private deal.", 0, 1
+    )
+    private_deal_autonomy_cost: float = p(
+        0.006, "Global autonomy lost per day under a private deal.", 0, 1
+    )
+    audit_integrity_gain: float = p(
+        0.035, "Information integrity restored per day of intelligence audits.", 0, 1
+    )
+    audit_leverage_gain: float = p(
+        0.025, "Negotiator leverage gained per day of intelligence audits.", 0, 1
+    )
+    audit_economy_cost: float = p(0.015, "Output spent running intelligence audits.", 0, 1)
 
 
 # --------------------------------------------------------------------------- llm

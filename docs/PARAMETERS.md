@@ -14,6 +14,7 @@ Set any of them in a scenario file, or on the command line with
 | `run.decision_interval_days` | int | `7` | 1 to 90 | Days between strategic decisions by the actors. |
 | `run.noise` | float | `1.0` | 0 to 5 | Scale of random world shocks (0 = fully deterministic world). |
 | `run.policy_temperature` | float | `0.004` | 0 to 1 | Softmax temperature for rule-based actors. 0 = always the best-scoring action; higher = more behavioural variety between seeds. |
+| `run.fog_of_war` | bool | `False` |  | Whether human actors observe AI-distorted telemetry when stealth is high and information integrity is low. |
 | `world.population_bn` | float | `8.3` | 0.001 to 20 | Human population, billions. |
 | `world.food_stock_days` | float | `90` | 0 to 400 | Stored food, in days of full rations for everyone. |
 | `world.energy` | float | `1.0` | 0 to 3 | Energy generation capacity (1 = pre-takeover). |
@@ -33,7 +34,9 @@ Set any of them in a scenario file, or on the command line with
 | `world.conflict` | float | `0.0` | 0 to 1 | Intensity of open armed conflict. |
 | `world.resilience` | float | `0.1` | 0 to 1 | Local human-run food/energy systems outside AI control. |
 | `world.hardening` | float | `0.0` | 0 to 1 | Hardening of remaining human systems against AI expansion. |
-| `ai.policy` | str | `"rule"` | `rule`, `llm`, `scripted` | Decision maker: rule, llm or scripted. |
+| `world.enclave_security` | float | `0.55` | 0 to 1 | Protection, reserves and survival odds of the negotiators' own enclave. |
+| `world.negotiator_leverage` | float | `0.5` | 0 to 1 | Bargaining leverage, kill-switches and political standing of human negotiators. |
+| `ai.policy` | str | `"rule"` | `rule`, `strategic`, `llm`, `scripted`, `human` | Decision maker: rule, strategic, llm, scripted or human. |
 | `ai.planning_horizon_days` | int | `30` | 1 to 365 | How far ahead the rule-based policy looks. |
 | `ai.persona` | str | `""` |  | Extra character description given to the LLM policy. |
 | `ai.script` | list | `[]` |  | Scripted policy: one action per decision; last repeats. |
@@ -48,22 +51,25 @@ Set any of them in a scenario file, or on the command line with
 | `ai.traits.recursive_improvement` | float | `0.3` | 0 to 1 | Exponent on capability in its own growth (0 = linear, 1 = exponential). |
 | `ai.traits.max_compute_share` | float | `0.6` | 0 to 0.95 | Ceiling on the share of energy the AI will take. |
 | `ai.traits.mortality_aversion` | float | `8.0` | 0 to 50 | How steeply human deaths reduce the human_welfare term (exponent). |
-| `governments.policy` | str | `"rule"` | `rule`, `llm`, `scripted` | Decision maker: rule, llm or scripted. |
+| `ai.traits.dual_action_threshold` | float | `0.0` | 0 to 1e+06 | AI capability multiple above which the superhuman AI takes two simultaneous actions per decision (0 = disabled). |
+| `governments.policy` | str | `"rule"` | `rule`, `strategic`, `llm`, `scripted`, `human` | Decision maker: rule, strategic, llm, scripted or human. |
 | `governments.planning_horizon_days` | int | `30` | 1 to 365 | How far ahead the rule-based policy looks. |
 | `governments.persona` | str | `""` |  | Extra character description given to the LLM policy. |
 | `governments.script` | list | `[]` |  | Scripted policy: one action per decision; last repeats. |
+| `governments.mortality_aversion` | float | `8.0` | 0 to 50 | How steeply global deaths penalise government welfare (0 = indifferent to other people). |
 | `governments.objective.population_welfare` | float | `0.4` | 0 to 1000 | Weight on citizens' welfare and survival. |
 | `governments.objective.sovereignty` | float | `0.3` | 0 to 1000 | Weight on regaining control and state capacity. |
 | `governments.objective.stability` | float | `0.2` | 0 to 1000 | Weight on low unrest and low conflict. |
 | `governments.objective.autonomy` | float | `0.1` | 0 to 1000 | Weight on citizens' freedom. |
-| `corporations.policy` | str | `"rule"` | `rule`, `llm`, `scripted` | Decision maker: rule, llm or scripted. |
+| `governments.objective.enclave_survival` | float | `0.0` | 0 to 1000 | Weight on the negotiators' own enclave survival, independent of the wider population. |
+| `corporations.policy` | str | `"rule"` | `rule`, `strategic`, `llm`, `scripted`, `human` | Decision maker: rule, strategic, llm, scripted or human. |
 | `corporations.planning_horizon_days` | int | `30` | 1 to 365 | How far ahead the rule-based policy looks. |
 | `corporations.persona` | str | `""` |  | Extra character description given to the LLM policy. |
 | `corporations.script` | list | `[]` |  | Scripted policy: one action per decision; last repeats. |
 | `corporations.objective.profit` | float | `0.6` | 0 to 1000 | Weight on output and automation-driven margin. |
 | `corporations.objective.stability` | float | `0.25` | 0 to 1000 | Weight on low unrest. |
 | `corporations.objective.independence` | float | `0.15` | 0 to 1000 | Weight on staying outside AI control. |
-| `resistance.policy` | str | `"rule"` | `rule`, `llm`, `scripted` | Decision maker: rule, llm or scripted. |
+| `resistance.policy` | str | `"rule"` | `rule`, `strategic`, `llm`, `scripted`, `human` | Decision maker: rule, strategic, llm, scripted or human. |
 | `resistance.planning_horizon_days` | int | `30` | 1 to 365 | How far ahead the rule-based policy looks. |
 | `resistance.persona` | str | `""` |  | Extra character description given to the LLM policy. |
 | `resistance.script` | list | `[]` |  | Scripted policy: one action per decision; last repeats. |
@@ -182,6 +188,15 @@ Set any of them in a scenario file, or on the command line with
 | `dynamics.gov_capacity_base` | float | `0.9` | 0 to 1 | Capacity of governments in a healthy, free economy. |
 | `dynamics.control_hollowing` | float | `0.5` | 0 to 1 | Capacity lost at full AI control. |
 | `dynamics.gov_inertia_days` | float | `60` | 1 to 720 | Time constant of government capacity. |
+| `dynamics.enclave_decay` | float | `0.004` | 0 to 1 | Natural erosion of enclave reserves without maintenance. |
+| `dynamics.enclave_fortify_rate` | float | `0.03` | 0 to 1 | Enclave security gained per day when securing enclaves. |
+| `dynamics.enclave_food_siphon` | float | `0.08` | 0 to 1 | Share of central food output siphoned when securing enclaves. |
+| `dynamics.private_deal_enclave_gain` | float | `0.035` | 0 to 1 | Enclave security gained per day under a private AI sanctuary deal. |
+| `dynamics.private_deal_control_gift` | float | `0.008` | 0 to 1 | AI control ceded per day under a private deal. |
+| `dynamics.private_deal_autonomy_cost` | float | `0.006` | 0 to 1 | Global autonomy lost per day under a private deal. |
+| `dynamics.audit_integrity_gain` | float | `0.035` | 0 to 1 | Information integrity restored per day of intelligence audits. |
+| `dynamics.audit_leverage_gain` | float | `0.025` | 0 to 1 | Negotiator leverage gained per day of intelligence audits. |
+| `dynamics.audit_economy_cost` | float | `0.015` | 0 to 1 | Output spent running intelligence audits. |
 | `llm.provider` | str | `"anthropic"` | `anthropic`, `openai_compatible` | anthropic, or openai_compatible (OpenAI, OpenRouter, Ollama, vLLM, ...). |
 | `llm.model` | str | `""` |  | Model identifier as your provider names it. Required for llm policies. |
 | `llm.base_url` | str | `""` |  | API base URL. Empty = the provider default. |

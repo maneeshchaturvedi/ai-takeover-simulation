@@ -1,0 +1,150 @@
+import type {
+  SandboxRunResponse,
+  SavedRunItem,
+  SchemaPayload,
+  SessionPayload,
+  SweepReportData,
+} from './types';
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    ...init,
+  });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const data = (await res.json()) as { detail?: string };
+      if (data.detail) msg = data.detail;
+    } catch {
+      // ignore non-json error body
+    }
+    throw new Error(msg);
+  }
+  return (await res.json()) as T;
+}
+
+export const api = {
+  schema: () => request<SchemaPayload>('/api/schema'),
+
+  runSandbox: (body: {
+    scenario?: string | null;
+    overrides?: string[];
+    raw_config?: Record<string, unknown> | null;
+    save?: boolean;
+  }) =>
+    request<SandboxRunResponse>('/api/run', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  startSweep: (body: {
+    scenario?: string | null;
+    overrides?: string[];
+    vary: string[];
+    seeds: number;
+  }) =>
+    request<{ job_id: string; total: number }>('/api/sweep', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  streamSweep: (
+    jobId: string,
+    onProgress: (completed: number, total: number) => void,
+    onDone: (data: SweepReportData) => void,
+    onError: (message: string) => void,
+  ) => {
+    const es = new EventSource(`/api/jobs/${jobId}/stream`);
+    es.onmessage = (evt) => {
+      const payload = JSON.parse(evt.data) as {
+        status: string;
+        completed: number;
+        total: number;
+        error?: string | null;
+        result?: SweepReportData | null;
+      };
+      onProgress(payload.completed, payload.total);
+      if (payload.status === 'done' && payload.result) {
+        es.close();
+        onDone(payload.result);
+      } else if (payload.status === 'error') {
+        es.close();
+        onError(payload.error || 'Sweep failed');
+      }
+    };
+    es.onerror = () => {
+      es.close();
+      onError('Lost connection to sweep stream');
+    };
+    return () => es.close();
+  },
+
+  createSession: (body: {
+    human_actor: string;
+    scenario_id?: string | null;
+    model_family: string;
+    model_id?: string;
+    base_url?: string;
+    use_live_llm?: boolean;
+    mandate_preset: string;
+    days: number;
+    seed: number;
+    fog_of_war: boolean;
+    random_shocks: boolean;
+    overrides: string[];
+  }) =>
+    request<SessionPayload>('/api/sessions', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  stepSession: (
+    sid: string,
+    body: {
+      human_action: string | null;
+      deal_response: 'accept' | 'reject' | 'ignore';
+      diplomatic_message: string;
+      inject_shock_id?: string | null;
+    },
+  ) =>
+    request<SessionPayload>(`/api/sessions/${sid}/step`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  injectShock: (sid: string, shockId: string) =>
+    request<SessionPayload>(`/api/sessions/${sid}/shock`, {
+      method: 'POST',
+      body: JSON.stringify({ shock_id: shockId }),
+    }),
+
+  tuneSession: (sid: string, overrides: string[], revealTruth?: boolean) =>
+    request<SessionPayload>(`/api/sessions/${sid}/tune`, {
+      method: 'POST',
+      body: JSON.stringify({
+        overrides,
+        reveal_truth: revealTruth === undefined ? null : revealTruth,
+      }),
+    }),
+
+  branchSession: (sid: string, targetDay: number, label = '') =>
+    request<SessionPayload>(`/api/sessions/${sid}/branch`, {
+      method: 'POST',
+      body: JSON.stringify({ target_day: targetDay, label }),
+    }),
+
+  switchBranch: (sid: string, branchId: string) =>
+    request<SessionPayload>(`/api/sessions/${sid}/switch-branch`, {
+      method: 'POST',
+      body: JSON.stringify({ branch_id: branchId }),
+    }),
+
+  autoplaySession: (sid: string, turns: number) =>
+    request<SessionPayload>(`/api/sessions/${sid}/autoplay`, {
+      method: 'POST',
+      body: JSON.stringify({ turns }),
+    }),
+
+  listRuns: () => request<SavedRunItem[]>('/api/runs'),
+};

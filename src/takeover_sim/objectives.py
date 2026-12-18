@@ -40,10 +40,11 @@ def _ai(s: WorldState, cfg: SimConfig) -> dict[str, float]:
 
 def _governments(s: WorldState, cfg: SimConfig) -> dict[str, float]:
     return {
-        "population_welfare": human_welfare_term(s, HUMAN_MORTALITY_AVERSION),
+        "population_welfare": human_welfare_term(s, cfg.governments.mortality_aversion),
         "sovereignty": 0.5 * (1.0 - s.ai_control) + 0.5 * s.gov_capacity,
         "stability": clamp(1.0 - s.unrest - s.conflict),
         "autonomy": s.autonomy,
+        "enclave_survival": s.enclave_security,
     }
 
 

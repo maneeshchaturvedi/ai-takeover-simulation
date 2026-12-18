@@ -1,3 +1,4 @@
+.DS_Store
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -10,3 +11,5 @@ dist/
 # simulation outputs and LLM decision cache
 runs/
 .cache/
+web/node_modules/
+web/dist/

@@ -43,6 +43,8 @@ given. Rates are per simulated day.
 | `conflict` | 0–1 | Intensity of armed conflict |
 | `resilience` | 0–1 | Local human-run food and energy outside AI control |
 | `hardening` | 0–1 | Protection of human systems against takeover |
+| `enclave_security` | 0–1 | Reserves, defenses and survival odds of the negotiators' own enclave |
+| `negotiator_leverage` | 0–1 | Bargaining chips, kill-switches and political standing of negotiators |
 
 Two derived quantities appear throughout:
 
@@ -70,11 +72,19 @@ When governments `cooperate`, the AI's service actions use
 | `devolve_control` | Control falls; autonomy rises |
 
 **Governments:** `hold`, `cooperate` (boosts AI services, cedes control),
-`harden_infrastructure` (slows expansion, costs output), `ration_and_relief`
-(rationing when stocks are low, fairer distribution, less unrest, some local
-resilience), `negotiate` (autonomy gains and reduced diversion in proportion to
+`harden_infrastructure` (slows expansion, costs output, reinforces enclave & leverage),
+`ration_and_relief` (rationing when stocks are low, fairer distribution, less unrest,
+some local resilience), `negotiate` (autonomy gains and reduced diversion in proportion to
 `ai.traits.negotiability`; conflict subsides twice as fast),
-`strike_datacenters` (destroys compute; escalates; costs capacity and energy).
+`strike_datacenters` (destroys compute; escalates; costs capacity and energy),
+`secure_enclave` (siphons reserves to fortify your own enclave at the periphery's expense),
+`cut_private_deal` (cedes control and boosts AI compute in return for enclave sanctuary and
+lower conflict), `audit_intelligence` (restores information integrity, pierces Fog of War,
+and builds negotiator leverage).
+
+**Superhuman Dual-Action Bandwidth:** When `ai.traits.dual_action_threshold > 0` and
+`ai_capability >= dual_action_threshold`, the AI may execute a complementary secondary
+action simultaneously alongside its primary action (`ai_secondary`).
 
 **Corporations:** `hold`, `automate`, `preserve_jobs`, `supply_ai` (compute
 builds faster), `withhold_supply` (compute builds slower, less so as AI control
@@ -272,7 +282,7 @@ human actors. At 8, losing 5% of humanity costs a third of the term.
 | Actor | Components |
 |---|---|
 | AI | `human_welfare` (above); `human_autonomy` = autonomy; `resource_acquisition` = ½ × compute_share / max_compute_share + ½ × κ; `control` = ai_control; `self_preservation` = 1 − clamp(0.6 × resistance + 0.4 × gov_capacity × (1 − ai_control) + 0.15 × conflict) |
-| Governments | `population_welfare`; `sovereignty` = ½ × (1 − ai_control) + ½ × gov_capacity; `stability` = clamp(1 − unrest − conflict); `autonomy` |
+| Governments | `population_welfare` (with tunable `governments.mortality_aversion`); `sovereignty` = ½ × (1 − ai_control) + ½ × gov_capacity; `stability` = clamp(1 − unrest − conflict); `autonomy`; `enclave_survival` = enclave_security |
 | Corporations | `profit` = min(economy, 1.5)/1.5 × (0.6 + 0.4 × automation); `stability` = 1 − unrest; `independence` = 1 − ai_control |
 | Resistance | `liberation` = 1 − ai_control; `autonomy`; `welfare`; `survival` = sqrt(resistance) |
 
@@ -286,6 +296,12 @@ probability proportional to `exp((score − best) / temperature)`.
 
 This is a competent, myopic, self-interested baseline. It does not anticipate
 other actors' responses or plan sequences of different actions.
+
+### Strategic 1-ply lookahead policy
+
+`policy = "strategic"` extends the rule-based planner by simulating how opposing actors
+will best-respond to each candidate move over a 14-day window before scoring the full
+planning horizon.
 
 ### LLM policy
 

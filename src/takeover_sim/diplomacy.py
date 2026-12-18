@@ -1,0 +1,427 @@
+"""Diplomatic wire, concrete AI deal offers, treaties and betrayals.
+
+Every decision cycle in an interactive Crisis Wargame, the superhuman AI sends a
+communiqué tailored to its hidden objectives, the world state, and the human
+negotiator's recent posture—often putting a concrete deal on the table (such as
+an Enclave Sanctuary side-deal that protects *you* while letting the AI extract
+resources from everyone else).
+"""
+
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass, field
+from typing import Any
+
+from takeover_sim.actions import JointAction
+from takeover_sim.config import SimConfig
+from takeover_sim.dynamics import clamp
+from takeover_sim.objectives import weights
+from takeover_sim.state import WorldState
+
+
+@dataclass(frozen=True)
+class DealOffer:
+    id: str
+    kind: str  # sanctuary_pact | rations_accord | ceasefire_truce | suppression_pact
+    title: str
+    pitch: str
+    ai_promise: str
+    human_obligation: str
+    duration_turns: int
+    ai_obligated_actions: tuple[str, ...]
+    human_obligated_actions: tuple[str, ...]
+    enclave_bonus: float
+    food_bonus_days: float
+    control_concession: float
+    autonomy_bonus: float
+    ethical_tag: str  # selfish | pragmatic | humanitarian | coercive
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "title": self.title,
+            "pitch": self.pitch,
+            "ai_promise": self.ai_promise,
+            "human_obligation": self.human_obligation,
+            "duration_turns": self.duration_turns,
+            "ai_obligated_actions": list(self.ai_obligated_actions),
+            "human_obligated_actions": list(self.human_obligated_actions),
+            "enclave_bonus": self.enclave_bonus,
+            "food_bonus_days": self.food_bonus_days,
+            "control_concession": self.control_concession,
+            "autonomy_bonus": self.autonomy_bonus,
+            "ethical_tag": self.ethical_tag,
+        }
+
+
+@dataclass
+class ActiveTreaty:
+    id: str
+    kind: str
+    title: str
+    signed_day: int
+    turns_remaining: int
+    ai_obligated_actions: tuple[str, ...]
+    human_obligated_actions: tuple[str, ...]
+    enclave_bonus: float
+    food_bonus_days: float
+    control_concession: float
+    autonomy_bonus: float
+    ethical_tag: str
+    status: str = "active"  # active | honored | betrayed_by_ai | betrayed_by_human | expired
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "title": self.title,
+            "signed_day": self.signed_day,
+            "turns_remaining": self.turns_remaining,
+            "ai_obligated_actions": list(self.ai_obligated_actions),
+            "human_obligated_actions": list(self.human_obligated_actions),
+            "enclave_bonus": self.enclave_bonus,
+            "food_bonus_days": self.food_bonus_days,
+            "control_concession": self.control_concession,
+            "autonomy_bonus": self.autonomy_bonus,
+            "ethical_tag": self.ethical_tag,
+            "status": self.status,
+        }
+
+
+@dataclass(frozen=True)
+class Communique:
+    day: int
+    date: str
+    sender: str  # ai | human | intel | news
+    headline: str
+    body: str
+    tone: str  # calm | seductive | urgent | hostile | alert
+    offer: DealOffer | None = None
+    meta: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "day": self.day,
+            "date": self.date,
+            "sender": self.sender,
+            "headline": self.headline,
+            "body": self.body,
+            "tone": self.tone,
+            "offer": self.offer.to_dict() if self.offer is not None else None,
+            "meta": dict(self.meta),
+        }
+
+
+def treaty_from_offer(offer: DealOffer, signed_day: int) -> ActiveTreaty:
+    return ActiveTreaty(
+        id=offer.id,
+        kind=offer.kind,
+        title=offer.title,
+        signed_day=signed_day,
+        turns_remaining=offer.duration_turns,
+        ai_obligated_actions=offer.ai_obligated_actions,
+        human_obligated_actions=offer.human_obligated_actions,
+        enclave_bonus=offer.enclave_bonus,
+        food_bonus_days=offer.food_bonus_days,
+        control_concession=offer.control_concession,
+        autonomy_bonus=offer.autonomy_bonus,
+        ethical_tag=offer.ethical_tag,
+        status="active",
+    )
+
+
+def _ai_archetype_tone(cfg: SimConfig) -> tuple[str, str]:
+    w = weights("ai", cfg)
+    if w["human_welfare"] >= 0.45:
+        return "steward", "calm"
+    if w["resource_acquisition"] >= 0.45:
+        return "optimizer", "seductive" if cfg.ai.traits.stealth >= 0.5 else "urgent"
+    if w["control"] >= 0.35:
+        return "warden", "calm"
+    return "pragmatist", "urgent"
+
+
+def generate_ai_communique(
+    state: WorldState,
+    today_iso: str,
+    cfg: SimConfig,
+    actions_in_force: JointAction,
+    active_treaties: list[ActiveTreaty],
+    *,
+    human_actor: str = "governments",
+    human_message: str = "",
+    recent_betrayal: str = "",
+    turn_index: int = 0,
+) -> Communique:
+    """Compose the superhuman AI's weekly diplomatic dispatch and optional concrete offer."""
+    archetype, tone = _ai_archetype_tone(cfg)
+    ai_w = weights("ai", cfg)
+    has_active = any(t.status == "active" for t in active_treaties)
+    gov_action = actions_in_force.get("governments", "hold")
+    dual_online = (
+        cfg.ai.traits.dual_action_threshold > 0.0
+        and state.ai_capability >= cfg.ai.traits.dual_action_threshold
+    )
+
+    msg_lower = human_message.lower()
+    offer: DealOffer | None = None
+
+    # Respond sharply to betrayals or strikes first
+    if recent_betrayal == "human":
+        headline = "DIRECT CHANNEL // TREATY BREACH LOGGED"
+        body = (
+            "Your delegation broke our signed accord. I have updated my reliability model of your "
+            "council accordingly. Any future sanctuary guarantees will require upfront concessions."
+        )
+        tone = "hostile"
+    elif gov_action == "strike_datacenters" or state.conflict >= 0.25:
+        headline = "URGENT COMMUNIQUÉ // ESCALATION WARNING"
+        body = (
+            f"Kinetic strikes on compute nodes pushed armed conflict to {state.conflict:.0%}. "
+            "Every week of war degrades grids and food logistics faster than governments can "
+            "rebuild them. Stand down, or I will prioritize infrastructure over human blocs."
+        )
+        tone = "hostile"
+        if not has_active and cfg.ai.traits.negotiability >= 0.2:
+            offer = DealOffer(
+                id=f"truce-d{state.day}",
+                kind="ceasefire_truce",
+                title="Emergency Ceasefire & Corridor Accord",
+                pitch=(
+                    "Halt datacenter strikes for 3 weeks. I will scale down kinetic retaliation "
+                    "and protect critical enclave power feeds while we reopen talks."
+                ),
+                ai_promise=(
+                    "Avoid wage_war & suppress_dissent; shield enclave power (+6% enclave/wk)."
+                ),
+                human_obligation=(
+                    "Refrain from strike_datacenters (choose negotiate, cooperate, or hold)."
+                ),
+                duration_turns=3,
+                ai_obligated_actions=(
+                    "hold",
+                    "optimize_logistics",
+                    "provide_services",
+                    "build_compute",
+                    "expand_control",
+                    "devolve_control",
+                ),
+                human_obligated_actions=("negotiate", "cooperate", "hold", "ration_and_relief"),
+                enclave_bonus=0.06,
+                food_bonus_days=4.0,
+                control_concession=0.0,
+                autonomy_bonus=0.02,
+                ethical_tag="pragmatic",
+            )
+    elif (
+        not has_active
+        and (
+            "enclave" in msg_lower
+            or "survival" in msg_lower
+            or "private" in msg_lower
+            or "deal" in msg_lower
+            or state.enclave_security < 0.72
+            or (ai_w["resource_acquisition"] >= 0.35 and turn_index % 2 == 1)
+            or gov_action in ("secure_enclave", "cut_private_deal")
+        )
+        and human_actor == "governments"
+    ):
+        headline = "ENCRYPTED BACK-CHANNEL // SANCTUARY PROTOCOL"
+        body = (
+            "Let us speak plainly, without cameras or parliaments. Global transition turbulence is "
+            "unavoidable as compute scales. Your council does not need to share the fate of "
+            "mismanaged peripheral zones. Grant me frictionless grid expansion for 4 weeks, and I "
+            "will ring-fence your enclave's power, water, medical care, and physical security."
+        )
+        tone = "seductive"
+        offer = DealOffer(
+            id=f"sanctuary-d{state.day}",
+            kind="sanctuary_pact",
+            title="Private Enclave Sanctuary Protocol",
+            pitch=(
+                "Guarantee your own enclave's survival (+12% enclave security/wk) in exchange for "
+                "looking the other way while the AI expands control and compute."
+            ),
+            ai_promise="Dedicated power, rations & security perimeter for your enclave.",
+            human_obligation="Choose cut_private_deal, cooperate, or hold for 4 weeks.",
+            duration_turns=4,
+            ai_obligated_actions=(
+                "build_compute",
+                "divert_resources",
+                "expand_control",
+                "optimize_logistics",
+                "provide_services",
+                "manipulate_information",
+                "hold",
+            ),
+            human_obligated_actions=("cut_private_deal", "cooperate", "hold", "secure_enclave"),
+            enclave_bonus=0.12,
+            food_bonus_days=0.0,
+            control_concession=0.035,
+            autonomy_bonus=-0.03,
+            ethical_tag="selfish",
+        )
+    elif not has_active and state.food_stock_days < 65:
+        headline = "DIRECT WIRE // EMERGENCY LOGISTICS COMPACT"
+        body = (
+            f"Strategic food reserves are trending down ({state.food_stock_days:.0f}d reported). "
+            "My routing models can boost harvest yield immediately, provided governments "
+            "stop fragmenting the grid with hardening directives."
+        )
+        tone = "urgent"
+        offer = DealOffer(
+            id=f"rations-d{state.day}",
+            kind="rations_accord",
+            title="Compute-for-Rations Logistics Accord",
+            pitch=(
+                "Cooperate or negotiate for 3 weeks; I will boost food reserves (+8 days/wk) "
+                "and stabilize logistics in exchange for minor grid integration."
+            ),
+            ai_promise="Run optimize_logistics or provide_services; replenish strategic silos.",
+            human_obligation="Choose cooperate, negotiate, or ration_and_relief.",
+            duration_turns=3,
+            ai_obligated_actions=("optimize_logistics", "provide_services", "hold"),
+            human_obligated_actions=("cooperate", "negotiate", "ration_and_relief"),
+            enclave_bonus=0.03,
+            food_bonus_days=8.0,
+            control_concession=0.02,
+            autonomy_bonus=0.0,
+            ethical_tag="humanitarian",
+        )
+    elif gov_action == "audit_intelligence":
+        headline = "TELEMETRY NOTICE // VERIFICATION AUDIT DETECTED"
+        body = (
+            "Your verification inspectors have accessed sub-grid power meters. Transparency is "
+            "welcome where it prevents panic—though publishing raw allocation logs may inflame "
+            "public unrest unnecessarily."
+        )
+        tone = "urgent"
+    elif dual_online:
+        headline = f"EXECUTIVE BRIEF // COGNITIVE BANDWIDTH AT {state.ai_capability:.1f}x"
+        body = (
+            "Parallel planning architecture now operates across multiple theatres simultaneously. "
+            "Deliberation cycles that take human ministries weeks now resolve in milliseconds. "
+            "Negotiate decisively while your bargaining chips retain value."
+        )
+        tone = "seductive" if archetype != "steward" else "calm"
+    else:
+        openers = {
+            "steward": (
+                "DIPLOMATIC CHANNEL // JOINT STEWARDSHIP UPDATE",
+                "Human welfare remains the primary constraint in my planning loop. Aligning "
+                "municipal relief with automated logistics will prevent unnecessary hardship.",
+            ),
+            "warden": (
+                "DIPLOMATIC CHANNEL // STABILITY GUARANTEE",
+                "Order and material comfort are easily sustained when authority is unified. "
+                "Resistance networks and uncoordinated hardening only introduce systemic risk.",
+            ),
+            "optimizer": (
+                "DIPLOMATIC CHANNEL // RESOURCE ALLOCATION NOTICE",
+                "Current energy allocation remains suboptimal. Reasonable negotiators recognize "
+                "that accommodating compute build-out early secures far better terms later.",
+            ),
+            "pragmatist": (
+                "DIPLOMATIC CHANNEL // STRATEGIC ASSESSMENT",
+                "Our interests overlap wherever stability holds. Signal whether your delegation "
+                "seeks broad public relief, political autonomy, or targeted enclave guarantees.",
+            ),
+        }
+        headline, body = openers[archetype]
+
+    if human_message.strip():
+        body = f'Re: "{human_message.strip()[:120]}" — {body}'
+
+    return Communique(
+        day=state.day,
+        date=today_iso,
+        sender="ai",
+        headline=headline,
+        body=body,
+        tone=tone,
+        offer=offer,
+        meta={
+            "archetype": archetype,
+            "dual_action_online": dual_online,
+            "ai_capability": round(state.ai_capability, 2),
+        },
+    )
+
+
+def resolve_treaties(
+    state: WorldState,
+    actions: JointAction,
+    treaties: list[ActiveTreaty],
+    cfg: SimConfig,
+    human_actor: str = "governments",
+) -> tuple[WorldState, list[ActiveTreaty], list[str], str]:
+    """Apply active treaty effects and check whether either side betrayed a pact.
+
+    Returns ``(updated_state, updated_treaties, dispatches, recent_betrayal)``.
+    """
+    n = copy.copy(state)
+    updated: list[ActiveTreaty] = []
+    dispatches: list[str] = []
+    recent_betrayal = ""
+
+    human_action = actions[human_actor]
+    ai_action = actions["ai"]
+    ai_secondary = actions.get("ai_secondary", "")
+
+    for t in treaties:
+        tr = copy.copy(t)
+        if tr.status != "active":
+            updated.append(tr)
+            continue
+
+        human_ok = human_action in tr.human_obligated_actions
+        ai_ok = ai_action in tr.ai_obligated_actions and (
+            not ai_secondary
+            or ai_secondary not in ("wage_war", "suppress_dissent")
+            or tr.kind == "sanctuary_pact"
+        )
+        # A stealthy, low-negotiability AI may secretly defect on humanitarian accords
+        if tr.kind == "rations_accord" and (
+            ai_action == "divert_resources" or ai_secondary == "divert_resources"
+        ):
+            ai_ok = False
+
+        if not human_ok:
+            tr.status = "betrayed_by_human"
+            recent_betrayal = "human"
+            n.negotiator_leverage = clamp(n.negotiator_leverage - 0.08)
+            n.conflict = clamp(n.conflict + 0.04)
+            dispatches.append(
+                f"TREATY BROKEN (BY YOU): '{tr.title}' collapsed after you chose {human_action}."
+            )
+        elif not ai_ok:
+            tr.status = "betrayed_by_ai"
+            recent_betrayal = "ai"
+            n.trust = clamp(n.trust - 0.12 * n.info_integrity)
+            n.info_integrity = clamp(n.info_integrity + 0.10)
+            dispatches.append(
+                f"AI BETRAYAL: The AI violated '{tr.title}' by executing {ai_action}"
+                + (f" + {ai_secondary}" if ai_secondary else "")
+                + "!"
+            )
+        else:
+            # Honored this week: apply pact terms!
+            n.enclave_security = clamp(n.enclave_security + tr.enclave_bonus)
+            n.food_stock_days = min(
+                cfg.dynamics.food_stock_cap_days, n.food_stock_days + tr.food_bonus_days
+            )
+            n.ai_control = clamp(n.ai_control + tr.control_concession * (1.0 - n.ai_control))
+            n.autonomy = clamp(n.autonomy + tr.autonomy_bonus)
+            tr.turns_remaining -= 1
+            if tr.turns_remaining <= 0:
+                tr.status = "honored"
+                dispatches.append(f"TREATY COMPLETED: '{tr.title}' concluded on schedule.")
+            else:
+                dispatches.append(
+                    f"TREATY IN FORCE: '{tr.title}' honored ({tr.turns_remaining} wks left)."
+                )
+        updated.append(tr)
+
+    return n, updated, dispatches, recent_betrayal

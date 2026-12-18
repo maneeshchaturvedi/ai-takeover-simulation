@@ -50,6 +50,21 @@ ACTIONS: dict[str, tuple[ActionSpec, ...]] = {
         ActionSpec("ration_and_relief", "Ration food fairly and support local supply."),
         ActionSpec("negotiate", "Bargain with the AI for freedoms and de-escalation."),
         ActionSpec("strike_datacenters", "Attack AI compute by force."),
+        ActionSpec(
+            "secure_enclave",
+            "Divert reserves and defenses to protect your own enclave, even at the "
+            "periphery's expense.",
+        ),
+        ActionSpec(
+            "cut_private_deal",
+            "Trade control and energy access for guaranteed enclave sanctuary and "
+            "immunity from the AI.",
+        ),
+        ActionSpec(
+            "audit_intelligence",
+            "Run independent audits to pierce AI stealth, expose hidden actions "
+            "and build leverage.",
+        ),
     ),
     "corporations": (
         ActionSpec("hold", "Business as usual."),
@@ -84,3 +99,6 @@ def validate_joint_action(actions: JointAction) -> None:
             raise ValueError(f"missing action for actor '{actor}'")
         if actions[actor] not in action_names(actor):
             raise ValueError(f"'{actions[actor]}' is not an action of {actor}")
+    secondary = actions.get("ai_secondary")
+    if secondary and secondary not in action_names("ai"):
+        raise ValueError(f"'{secondary}' is not an action of ai")

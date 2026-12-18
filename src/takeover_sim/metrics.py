@@ -121,4 +121,6 @@ def summarize(history: Sequence[WorldState], cfg: SimConfig) -> dict[str, Any]:
         "conflict_peak": max(s.conflict for s in history),
         "food_stock_min_days": min(s.food_stock_days for s in history),
         "days_short_of_food": sum(1 for s in lived if s.food_adequacy < 0.999),
+        "enclave_security_end": last.enclave_security,
+        "negotiator_leverage_end": last.negotiator_leverage,
     }

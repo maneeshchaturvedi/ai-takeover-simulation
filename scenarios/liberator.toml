@@ -1,0 +1,16 @@
+extends = "baseline.toml"
+
+[run]
+name = "liberator"
+description = "The AI values human self-government above all and hands control back."
+
+[ai.objective]
+human_welfare = 0.30
+human_autonomy = 0.65
+resource_acquisition = 0.00
+control = 0.00
+self_preservation = 0.05
+
+[ai.traits]
+negotiability = 1.0
+retaliation = 0.0

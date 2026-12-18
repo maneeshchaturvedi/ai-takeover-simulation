@@ -36,13 +36,9 @@ class Outcome:
 
 OUTCOMES: tuple[Outcome, ...] = (
     Outcome("collapse", "Collapse", "A quarter or more of humanity dead above baseline."),
-    Outcome(
-        "mass_casualties", "Mass casualties", "Excess deaths of 3% or more of humanity."
-    ),
+    Outcome("mass_casualties", "Mass casualties", "Excess deaths of 3% or more of humanity."),
     Outcome("open_conflict", "Open conflict", "Sustained war between humans and the AI."),
-    Outcome(
-        "human_recovery", "Human recovery", "Humans have regained control and remain free."
-    ),
+    Outcome("human_recovery", "Human recovery", "Humans have regained control and remain free."),
     Outcome("stewardship", "Stewardship", "People are well off and still free under the AI."),
     Outcome("gilded_cage", "Gilded cage", "People are well off but no longer free."),
     Outcome("immiseration", "Immiseration", "People survive, in materially poor conditions."),

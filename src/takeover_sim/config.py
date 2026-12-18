@@ -52,6 +52,7 @@ def section(cls: type, doc: str) -> Any:
 @dataclass(frozen=True)
 class RunConfig:
     name: str = p("baseline", "Scenario name, used for output folders and report labels.")
+    description: str = p("", "One line describing the scenario, shown in reports.")
     days: int = p(180, "Simulated days to run.", 1, 3650)
     seed: int = p(1, "Random seed. Same config + same seed = identical run.", 0)
     start_date: str = p("2027-01-01", "Calendar date of simulated day 0 (ISO format).")
@@ -386,7 +387,8 @@ class SimConfig:
     llm: LLMConfig = section(LLMConfig, "LLM adapter settings.")
 
     def to_dict(self) -> dict[str, Any]:
-        return _plain(dataclasses.asdict(self))
+        plain: dict[str, Any] = _plain(dataclasses.asdict(self))
+        return plain
 
     def actor(self, name: str) -> Any:
         if name not in ACTOR_NAMES:
@@ -534,7 +536,7 @@ def set_path(data: dict[str, Any], dotted: str, value: Any) -> None:
 
 def apply_overrides(data: dict[str, Any], overrides: Iterable[str]) -> dict[str, Any]:
     """Apply ``section.param=value`` strings on top of a raw config mapping."""
-    out = json.loads(json.dumps(data))  # deep copy of plain data
+    out: dict[str, Any] = json.loads(json.dumps(data))  # deep copy of plain data
     for item in overrides:
         path, sep, raw = item.partition("=")
         if not sep or not path.strip():

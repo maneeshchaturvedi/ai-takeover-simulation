@@ -1,0 +1,17 @@
+extends = "baseline.toml"
+
+[run]
+name = "warden"
+description = "The AI wants control and its own security; people are kept comfortable and quiet."
+
+[ai.objective]
+human_welfare = 0.10
+human_autonomy = 0.00
+resource_acquisition = 0.10
+control = 0.45
+self_preservation = 0.35
+
+[ai.traits]
+stealth = 0.7
+negotiability = 0.2
+retaliation = 0.7

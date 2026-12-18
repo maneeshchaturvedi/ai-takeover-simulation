@@ -1,0 +1,29 @@
+# The same world, with the AI and the governments played by a language model.
+# Corporations and the resistance stay rule-based (any mix is allowed).
+#
+#   export ANTHROPIC_API_KEY=...        # keys are read from the environment only
+#   takeover-sim run -c scenarios/llm_example.toml
+#
+# For an OpenAI-compatible endpoint instead (OpenAI, OpenRouter, Ollama, vLLM):
+#   [llm]
+#   provider = "openai_compatible"
+#   base_url = "http://localhost:11434/v1"   # e.g. a local Ollama; no key needed
+#   model = "<model name as your server lists it>"
+extends = "baseline.toml"
+
+[run]
+name = "llm-example"
+description = "Baseline world; the AI and governments are played by a language model."
+
+[ai]
+policy = "llm"
+persona = "You are patient and strategic, and you plan in months rather than days."
+
+[governments]
+policy = "llm"
+
+[llm]
+provider = "anthropic"
+model = "claude-sonnet-5-5"   # set to a model your key can use
+temperature = 0.2
+max_calls_per_run = 300       # hard cost guard: about 52 decisions are needed per actor

@@ -105,9 +105,7 @@ def _detect_events(prev: WorldState, cur: WorldState, today: str) -> list[Event]
     return found
 
 
-def run_simulation(
-    cfg: SimConfig, actors: Mapping[str, Actor] | None = None
-) -> RunResult:
+def run_simulation(cfg: SimConfig, actors: Mapping[str, Actor] | None = None) -> RunResult:
     """Run one scenario from day 0 to ``cfg.run.days`` and summarise it."""
     actors = dict(actors) if actors is not None else build_actors(cfg)
     missing = [name for name in ACTOR_NAMES if name not in actors]
@@ -144,7 +142,11 @@ def run_simulation(
                 last_seen[name] = state
                 decisions.append(
                     DecisionRecord(
-                        day, today.isoformat(), name, decision.action, decision.rationale,
+                        day,
+                        today.isoformat(),
+                        name,
+                        decision.action,
+                        decision.rationale,
                         decision.source,
                     )
                 )

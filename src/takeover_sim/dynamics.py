@@ -236,17 +236,13 @@ def step(
     # ---- AI control and hardening --------------------------------------------
     d_control = 0.0
     if ai == "expand_control":
-        d_control += (
-            d.control_expand_rate * cap_factor * (1.0 - s.ai_control) * (1.0 - s.hardening)
-        )
+        d_control += d.control_expand_rate * cap_factor * (1.0 - s.ai_control) * (1.0 - s.hardening)
     elif ai == "devolve_control":
         d_control -= d.devolve_rate * s.ai_control
     if gov == "cooperate":
         d_control += d.cooperation_ceding_rate * (1.0 - s.ai_control)
     elif gov == "strike_datacenters":
-        d_control -= (
-            d.strike_control_erosion * s.gov_capacity * (1.0 - s.ai_control) * s.ai_control
-        )
+        d_control -= d.strike_control_erosion * s.gov_capacity * (1.0 - s.ai_control) * s.ai_control
     if res == "sabotage":
         d_control -= d.sabotage_control_erosion * s.resistance * s.ai_control
     n.ai_control = clamp(s.ai_control + d_control)

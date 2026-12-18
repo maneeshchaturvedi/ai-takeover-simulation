@@ -22,7 +22,7 @@ HUMAN_MORTALITY_AVERSION = 8.0  # for human actors; the AI's is a tunable trait
 def human_welfare_term(s: WorldState, mortality_aversion: float) -> float:
     """Material welfare of the living, discounted steeply by the dead."""
     survival = clamp(s.population / s.initial_population)
-    return clamp(s.welfare / WELFARE_CEILING) * survival**mortality_aversion
+    return float(clamp(s.welfare / WELFARE_CEILING) * survival**mortality_aversion)
 
 
 def _ai(s: WorldState, cfg: SimConfig) -> dict[str, float]:

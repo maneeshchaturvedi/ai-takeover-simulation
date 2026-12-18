@@ -26,4 +26,4 @@ policy = "llm"
 provider = "anthropic"
 model = "claude-sonnet-5-5"   # set to a model your key can use
 temperature = 0.2
-max_calls_per_run = 300       # hard cost guard: about 52 decisions are needed per actor
+max_calls_per_run = 300       # hard cost guard; this run needs 52 calls (26 per LLM actor)

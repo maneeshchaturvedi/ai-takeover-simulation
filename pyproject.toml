@@ -8,7 +8,6 @@ version = "0.1.0"
 description = "Tuneable hybrid simulation (numeric world kernel + rule/LLM strategic actors) of a world under AI control."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
 dependencies = []  # standard library only, by design
 
 [project.optional-dependencies]

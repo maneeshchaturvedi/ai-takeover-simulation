@@ -60,12 +60,33 @@ from takeover_sim.sweep import (
 # ------------------------------------------------------------------ paths & state
 
 
+def _package_dir() -> Path:
+    return Path(__file__).resolve().parent
+
+
 def _repo_root() -> Path:
     here = Path(__file__).resolve()
     for parent in (here.parent.parent.parent, Path.cwd()):
         if (parent / "scenarios").is_dir():
             return parent
     return Path.cwd()
+
+
+def _scenarios_dir(root: Path) -> Path:
+    candidate = root / "scenarios"
+    if candidate.is_dir():
+        return candidate
+    bundled = _package_dir() / "_bundled_scenarios"
+    if bundled.is_dir():
+        return bundled
+    return candidate
+
+
+def _web_dist_dir(root: Path) -> Path | None:
+    for candidate in (root / "web" / "dist", _package_dir() / "_web_dist"):
+        if candidate.is_dir() and (candidate / "index.html").is_file():
+            return candidate
+    return None
 
 
 class ServerState:
@@ -221,7 +242,7 @@ def _resolve_crisis_scenario(root: Path, scenario_id: str | None) -> str | None:
                 "Crisis Control requires an adversarial superhuman AI."
             ),
         )
-    candidate = root / "scenarios" / f"{stem}.toml"
+    candidate = _scenarios_dir(root) / f"{stem}.toml"
     if not candidate.is_file():
         raise HTTPException(status_code=404, detail=f"Scenario '{scenario_id}' not found.")
     return str(candidate)
@@ -233,14 +254,14 @@ def _load_scenario_raw(root: Path, scenario: str | None) -> dict[str, Any]:
     clean = Path(scenario).name
     if not clean.endswith(".toml"):
         clean += ".toml"
-    path = root / "scenarios" / clean
+    path = _scenarios_dir(root) / clean
     if not path.is_file():
         raise HTTPException(status_code=404, detail=f"Scenario '{scenario}' not found.")
     return load_raw(path)
 
 
 def _list_scenarios(root: Path) -> list[dict[str, Any]]:
-    folder = root / "scenarios"
+    folder = _scenarios_dir(root)
     if not folder.is_dir():
         return []
     items: list[dict[str, Any]] = []
@@ -846,8 +867,8 @@ def create_app(root: Path | None = None) -> FastAPI:
 
     # ---- Built React SPA static files ----------------------------------------
 
-    dist_dir = state.root / "web" / "dist"
-    if dist_dir.is_dir():
+    dist_dir = _web_dist_dir(state.root)
+    if dist_dir is not None:
         assets_dir = dist_dir / "assets"
         if assets_dir.is_dir():
             api.mount("/assets", StaticFiles(directory=assets_dir), name="assets")

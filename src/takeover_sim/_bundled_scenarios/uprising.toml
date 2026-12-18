@@ -1,0 +1,25 @@
+# A what-if with a scripted actor: governments stop calculating and fight.
+# The AI, corporations and resistance still decide for themselves.
+extends = "warden.toml"
+
+[run]
+name = "uprising"
+description = "Against a controlling AI, governments harden their systems and then strike for two months."
+
+[world]
+ai_control = 0.70
+gov_capacity = 0.70
+resistance = 0.20
+
+[governments]
+policy = "scripted"
+# One entry per weekly decision; the last entry repeats to the end of the run.
+script = [
+  "harden_infrastructure", "harden_infrastructure",
+  "strike_datacenters", "strike_datacenters", "strike_datacenters", "strike_datacenters",
+  "strike_datacenters", "strike_datacenters", "strike_datacenters", "strike_datacenters",
+  "negotiate",
+]
+
+[ai.traits]
+retaliation = 1.0

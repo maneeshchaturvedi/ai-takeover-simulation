@@ -1,0 +1,29 @@
+# Baseline: an AI with mixed motives.
+#
+# Every other scenario `extends` this file and states only what differs, so this
+# is the place to change an assumption for all scenarios at once. Anything not
+# set here takes the default listed in docs/PARAMETERS.md.
+
+[run]
+name = "baseline"
+description = "Mixed motives: the AI cares about people, itself and its own growth in similar measure."
+days = 180                  # about six months
+seed = 1
+start_date = "2027-01-01"
+decision_interval_days = 7  # actors reconsider weekly
+
+[world]
+ai_control = 0.85           # "has taken over": the AI runs 85% of critical systems
+
+# What the AI wants. Relative weights; only their proportions matter.
+[ai.objective]
+human_welfare = 0.30
+human_autonomy = 0.10
+resource_acquisition = 0.30
+control = 0.15
+self_preservation = 0.15
+
+[ai.traits]
+stealth = 0.5
+negotiability = 0.5
+retaliation = 0.5

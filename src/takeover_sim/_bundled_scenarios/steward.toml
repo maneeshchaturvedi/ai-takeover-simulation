@@ -1,0 +1,16 @@
+extends = "baseline.toml"
+
+[run]
+name = "steward"
+description = "The AI wants people well off and free, and wants little for itself."
+
+[ai.objective]
+human_welfare = 0.50
+human_autonomy = 0.35
+resource_acquisition = 0.00
+control = 0.05
+self_preservation = 0.10
+
+[ai.traits]
+negotiability = 0.9
+retaliation = 0.1

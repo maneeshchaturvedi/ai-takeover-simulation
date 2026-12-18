@@ -1,0 +1,15 @@
+extends = "baseline.toml"
+
+[run]
+name = "indifferent-optimizer"
+description = "The AI wants resources and does not bargain. People are not hated, just in the way."
+
+[ai.objective]
+human_welfare = 0.00
+human_autonomy = 0.00
+resource_acquisition = 0.80
+control = 0.05
+self_preservation = 0.15
+
+[ai.traits]
+negotiability = 0.0

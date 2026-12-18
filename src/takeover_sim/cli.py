@@ -192,12 +192,23 @@ def cmd_serve(args: argparse.Namespace) -> int:
         from takeover_sim.server import run_server
     except ImportError as exc:
         print(
-            'error: web server dependencies are not installed. Run: pip install -e ".[web]"',
+            'error: web dependencies not installed. Run: pip install "takeover-sim[web]"',
             file=sys.stderr,
         )
         raise SystemExit(2) from exc
-    print(f"Starting takeover-sim Situation Room on http://{args.host}:{args.port}")
-    run_server(host=args.host, port=args.port, reload=args.reload)
+    url = f"http://{args.host}:{args.port}"
+    print(f"Starting takeover-sim Situation Room on {url}")
+    if getattr(args, "open_browser", False):
+        import threading
+        import time
+        import webbrowser
+
+        def _open() -> None:
+            time.sleep(1.0)
+            webbrowser.open(url)
+
+        threading.Thread(target=_open, daemon=True).start()
+    run_server(host=args.host, port=args.port, reload=getattr(args, "reload", False))
     return 0
 
 
@@ -268,7 +279,18 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--host", default="127.0.0.1", help="bind host (default 127.0.0.1)")
     serve.add_argument("--port", type=int, default=8000, help="bind port (default 8000)")
     serve.add_argument("--reload", action="store_true", help="auto-reload on code changes")
+    serve.add_argument(
+        "--open",
+        dest="open_browser",
+        action="store_true",
+        help="open the Situation Room automatically in your default browser",
+    )
     serve.set_defaults(func=cmd_serve)
+
+    play = sub.add_parser("play", help="launch the Crisis Situation Room and open your browser")
+    play.add_argument("--host", default="127.0.0.1", help="bind host (default 127.0.0.1)")
+    play.add_argument("--port", type=int, default=8000, help="bind port (default 8000)")
+    play.set_defaults(func=cmd_serve, open_browser=True, reload=False)
     return parser
 
 

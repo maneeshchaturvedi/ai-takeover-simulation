@@ -15,18 +15,33 @@ Actors only ever name actions and treaties. The kernel computes every consequenc
 
 ---
 
-## Interactive Crisis Situation Room (Web UI)
+## Quick Install & Play (Zero Node.js Required)
 
-Install the optional FastAPI web stack and launch the control room:
+The compiled Situation Room web UI and all scenarios are bundled directly inside the installable Python package. Install in one command and launch:
 
 ```bash
+# One-command installer (macOS / Linux — uses uv, pipx, or an isolated venv)
+curl -fsSL https://raw.githubusercontent.com/maneeshchaturvedi/ai-takeover-simulation/main/install.sh | bash
+
+# Or install directly with uv / pipx / pip
+uv tool install "takeover-sim[web] @ git+https://github.com/maneeshchaturvedi/ai-takeover-simulation.git"
+# pipx install "takeover-sim[web] @ git+https://github.com/maneeshchaturvedi/ai-takeover-simulation.git"
+
+# Launch the Crisis Situation Room and automatically open your browser:
+takeover-sim play
+```
+
+> **Optional Frontier AI Opponent:** Export `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, or `XAI_API_KEY` before running `takeover-sim play` to face a live frontier model—or play immediately offline against the built-in Autonomous Strategic Core.
+
+### From Source / Frontend Development
+
+```bash
+git clone https://github.com/maneeshchaturvedi/ai-takeover-simulation.git
+cd ai-takeover-simulation
 pip install -e ".[web]"
 
-# Build the React/Vite frontend once (requires Node 20+)
-cd web && npm install && npm run build && cd ..
-
-# Launch the Situation Room at http://127.0.0.1:8000
-takeover-sim serve
+# Launch immediately (uses bundled UI) or rebuild frontend with Node 20+:
+takeover-sim play
 ```
 
 For hot-reload frontend development alongside FastAPI:
@@ -36,7 +51,13 @@ For hot-reload frontend development alongside FastAPI:
 takeover-sim serve --reload
 
 # Terminal 2
-cd web && npm run dev   # http://127.0.0.1:5173 (proxies /api to :8000)
+cd web && npm install && npm run dev   # http://127.0.0.1:5173 (proxies /api to :8000)
+```
+
+To rebuild the self-contained wheel and source distribution (`dist/*.whl`, `dist/*.tar.gz`):
+
+```bash
+./scripts/build_dist.sh
 ```
 
 ### What you can do in the Web Control Room

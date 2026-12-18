@@ -101,7 +101,7 @@ MODEL_CATALOG: tuple[ModelFamilySpec, ...] = (
         "Claude (Anthropic)",
         "Anthropic",
         "anthropic",
-        "claude-sonnet-4-5",
+        "claude-sonnet-5-5",
         "",
         "ANTHROPIC_API_KEY",
         "Patient, subtle, diplomatically fluent; favors long-horizon leverage and stealth.",
@@ -498,7 +498,7 @@ def synthesize_ai_doctrine(
         base_url=resolved_url,
         api_key_env=family.api_key_env,
         temperature=0.6,
-        max_output_tokens=450,
+        max_output_tokens=700,
         timeout_s=25.0,
     )
     try:

@@ -93,10 +93,26 @@ class LLMClient:
 
     # -- wire formats ---------------------------------------------------------
 
-    def _request(self, system: str, messages: list[Message]) -> tuple[str, dict[str, str], bytes]:
+    def _supports_temperature(self) -> bool:
+        if self.cfg.temperature < 0:
+            return False
+        model_l = self.cfg.model.lower()
+        return not (
+            self.cfg.provider == "anthropic"
+            and (
+                "-5" in model_l
+                or "fable-" in model_l
+                or "claude-opus-4-7" in model_l
+                or "claude-opus-4-8" in model_l
+            )
+        )
+
+    def _request(
+        self, system: str, messages: list[Message], *, include_temperature: bool = True
+    ) -> tuple[str, dict[str, str], bytes]:
         cfg = self.cfg
         payload: dict[str, Any] = {"model": cfg.model}
-        if cfg.temperature >= 0:
+        if include_temperature and self._supports_temperature():
             payload["temperature"] = cfg.temperature
         headers = {"content-type": "application/json"}
         if cfg.provider == "anthropic":
@@ -128,7 +144,8 @@ class LLMClient:
     # -- calling --------------------------------------------------------------
 
     def complete(self, system: str, messages: list[Message]) -> str:
-        url, headers, body = self._request(system, messages)
+        include_temp = True
+        url, headers, body = self._request(system, messages, include_temperature=include_temp)
         last_error = "no attempt made"
         for attempt in range(TRANSIENT_ATTEMPTS):
             if self.calls >= self.cfg.max_calls_per_run:
@@ -147,6 +164,10 @@ class LLMClient:
                     except json.JSONDecodeError as exc:
                         raise LLMError("provider returned a non-JSON body") from exc
                 snippet = raw[:300].decode("utf-8", "replace")
+                if status == 400 and include_temp and "temperature" in snippet.lower():
+                    include_temp = False
+                    url, headers, body = self._request(system, messages, include_temperature=False)
+                    continue
                 last_error = f"HTTP {status}: {snippet}"
                 if status not in RETRYABLE_STATUS:
                     raise LLMError(last_error)

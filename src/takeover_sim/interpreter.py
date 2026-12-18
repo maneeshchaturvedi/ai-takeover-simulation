@@ -585,7 +585,7 @@ def generate_live_ai_reply(
     )
     messages.append({"role": "user", "content": prompt})
     try:
-        fast_llm_cfg = replace(cfg.llm, max_output_tokens=min(cfg.llm.max_output_tokens, 220))
+        fast_llm_cfg = replace(cfg.llm, max_output_tokens=min(cfg.llm.max_output_tokens, 450))
         client = LLMClient(fast_llm_cfg)
         reply = client.complete(system, messages).strip()
         return reply[:900] if reply else fallback_body

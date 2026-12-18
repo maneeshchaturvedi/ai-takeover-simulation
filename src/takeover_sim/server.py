@@ -160,6 +160,15 @@ class StanceRequest(BaseModel):
     stance: str
 
 
+class HotlineMessageRequest(BaseModel):
+    message: str
+
+
+class RoomWhisperRequest(BaseModel):
+    player_id: str
+    message: str
+
+
 class ShockRequest(BaseModel):
     shock_id: str
 
@@ -581,6 +590,14 @@ def create_app(root: Path | None = None) -> FastAPI:
         except (ConfigError, LLMError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    @api.post("/api/sessions/{sid}/message")
+    def api_message_session(sid: str, req: HotlineMessageRequest) -> dict[str, Any]:
+        sess = get_session(sid)
+        try:
+            return sess.send_hotline_message(req.message)
+        except (ConfigError, LLMError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @api.post("/api/sessions/{sid}/stance")
     def api_stance_session(sid: str, req: StanceRequest) -> dict[str, Any]:
         sess = get_session(sid)
@@ -767,6 +784,16 @@ def create_app(root: Path | None = None) -> FastAPI:
         await broadcast_room(room)
         return room.to_player_view(req.player_id)
 
+    @api.post("/api/rooms/{code}/whisper")
+    async def api_room_whisper(code: str, req: RoomWhisperRequest) -> dict[str, Any]:
+        room = get_room(code)
+        try:
+            room.whisper_to_ai(req.player_id, req.message)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        # Strictly private: return only to the whispering player, do NOT broadcast!
+        return room.to_player_view(req.player_id)
+
     @api.post("/api/rooms/{code}/chat")
     async def api_room_chat(code: str, req: RoomChatRequest) -> dict[str, Any]:
         room = get_room(code)
@@ -814,6 +841,12 @@ def create_app(root: Path | None = None) -> FastAPI:
                             deal_response=str(msg.get("deal_response", "ignore")),
                             note=str(msg.get("note", "")),
                         )
+                    elif kind == "whisper_ai":
+                        room.whisper_to_ai(player_id, str(msg.get("message", "")))
+                        await websocket.send_json(
+                            {"type": "room_state", "room": room.to_player_view(player_id)}
+                        )
+                        continue
                     elif kind == "check_timeout":
                         room.check_timeout()
                 except ValueError as exc:

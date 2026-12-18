@@ -63,6 +63,7 @@ from takeover_sim.endings import (
 from takeover_sim.engine import DecisionRecord, Event, _detect_events
 from takeover_sim.fog import MASKED_AI_ACTIONS, compute_fog_view
 from takeover_sim.interpreter import (
+    generate_instant_offline_reply,
     generate_live_ai_reply,
     interpret_directive,
     parse_deal_reply,
@@ -936,6 +937,112 @@ class SimulationSession:
                 b.pending_offer = comm.offer
 
         self._save_checkpoint(b)
+        return self.to_payload()
+
+    def send_hotline_message(self, message: str) -> dict[str, Any]:
+        """Send an immediate message on the AI hotline and receive a reply right away.
+
+        Does NOT advance the simulated week or execute any sealed internal order—so
+        players can converse, negotiate, or probe the AI in real time before issuing
+        their Sealed Internal Directive.
+        """
+        b = self.branch
+        cleaned = message.strip()[:600]
+        if self.finished or not cleaned:
+            return self.to_payload()
+
+        cfg = b.cfg
+        clock = SimClock.from_iso(cfg.run.start_date)
+        cur = b.history[-1]
+        day = cur.day
+        today_iso = clock.at(day).isoformat()
+
+        # 1. Check if the message verbally accepts/rejects a pending offer
+        deal_outcome = "ignore"
+        if b.pending_offer is not None:
+            deal_outcome = parse_deal_reply(
+                cleaned,
+                cfg,
+                b.pending_offer,
+                use_live_llm=self.doctrine.live_llm_active,
+            )
+            if deal_outcome == "accept":
+                treaty = treaty_from_offer(b.pending_offer, signed_day=day)
+                b.treaties.append(treaty)
+                b.dispatches.append(
+                    {
+                        "day": day,
+                        "date": today_iso,
+                        "kind": "treaty",
+                        "text": f"SIGNED: {treaty.title} ({treaty.turns_remaining} weeks).",
+                    }
+                )
+                b.pending_offer = None
+            elif deal_outcome == "reject":
+                b.dispatches.append(
+                    {
+                        "day": day,
+                        "date": today_iso,
+                        "kind": "treaty",
+                        "text": f"REJECTED: {b.pending_offer.title}.",
+                    }
+                )
+                b.pending_offer = None
+
+        # 2. Record the human's hotline message
+        b.communiques.append(
+            Communique(
+                day=day,
+                date=today_iso,
+                sender="human",
+                headline=f"YOUR HOTLINE MESSAGE TO {self.doctrine.codename}",
+                body=cleaned,
+                tone="calm",
+            )
+        )
+
+        # 3. Generate an immediate AI reply (live LLM or fast offline core)
+        fallback = generate_instant_offline_reply(
+            self.doctrine.codename,
+            cleaned,
+            deal_outcome=deal_outcome,
+            pending_offer=b.pending_offer,
+        )
+        if self.doctrine.live_llm_active:
+            fog = compute_fog_view(cur, b.in_force, cfg, reveal_truth=False)
+            sitrep = build_human_sitrep(cur, fog, cfg, human_actor=self.human_actor)
+            convo_hist = [
+                {
+                    "role": "assistant" if c.sender == "ai" else "user",
+                    "content": c.body,
+                }
+                for c in b.communiques[-7:-1]
+                if c.sender in ("ai", "human")
+            ]
+            reply_body = generate_live_ai_reply(
+                cfg,
+                self.doctrine.codename,
+                cleaned,
+                sitrep,
+                b.in_force["ai"],
+                fallback,
+                recent_history=convo_hist,
+            )
+        else:
+            reply_body = fallback
+
+        b.communiques.append(
+            Communique(
+                day=day,
+                date=today_iso,
+                sender="ai",
+                headline=f"DIRECT HOTLINE // {self.doctrine.codename}",
+                body=reply_body,
+                tone="urgent" if deal_outcome == "reject" else "calm",
+                offer=b.pending_offer,
+                meta={"instant_reply": True},
+            )
+        )
         return self.to_payload()
 
     def set_stance(self, stance: str) -> dict[str, Any]:

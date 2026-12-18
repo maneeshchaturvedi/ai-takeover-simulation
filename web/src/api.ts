@@ -117,6 +117,12 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
+  sendHotlineMessage: (sid: string, message: string) =>
+    request<SessionPayload>(`/api/sessions/${sid}/message`, {
+      method: 'POST',
+      body: JSON.stringify({ message }),
+    }),
+
   setStance: (sid: string, stance: string) =>
     request<SessionPayload>(`/api/sessions/${sid}/stance`, {
       method: 'POST',
@@ -214,6 +220,12 @@ export const api = {
     request<RoomView>(`/api/rooms/${encodeURIComponent(code)}/order`, {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+
+  whisperRoomAi: (code: string, player_id: string, message: string) =>
+    request<RoomView>(`/api/rooms/${encodeURIComponent(code)}/whisper`, {
+      method: 'POST',
+      body: JSON.stringify({ player_id, message }),
     }),
 
   postRoomChat: (code: string, player_id: string, text: string) =>

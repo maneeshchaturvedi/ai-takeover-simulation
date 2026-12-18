@@ -64,6 +64,7 @@ export function MultiplayerConsole({ schema, initialRoomCode, onBackToSolo }: Pr
 
   const [directiveText, setDirectiveText] = useState('');
   const [privateAiReply, setPrivateAiReply] = useState('');
+  const [whisperBusy, setWhisperBusy] = useState(false);
   const [chatInput, setChatInput] = useState('');
   const [drawer, setDrawer] = useState<'none' | 'history' | 'recon'>('none');
   const [remainingSec, setRemainingSec] = useState<number>(600);
@@ -185,6 +186,24 @@ export function MultiplayerConsole({ schema, initialRoomCode, onBackToSolo }: Pr
     if (!room || !playerId) return;
     if (!sendWs({ type: 'start' })) {
       setRoom(await api.startRoom(room.code, playerId));
+    }
+  };
+
+  const handleInstantWhisper = async () => {
+    if (!room || !playerId || !privateAiReply.trim() || whisperBusy) return;
+    const text = privateAiReply.trim();
+    setPrivateAiReply('');
+    setWhisperBusy(true);
+    setError(null);
+    try {
+      if (!sendWs({ type: 'whisper_ai', message: text })) {
+        setRoom(await api.whisperRoomAi(room.code, playerId, text));
+      }
+    } catch (e) {
+      setPrivateAiReply(text);
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setWhisperBusy(false);
     }
   };
 
@@ -691,21 +710,31 @@ export function MultiplayerConsole({ schema, initialRoomCode, onBackToSolo }: Pr
                       <span className="text-violet-200 uppercase">
                         Private Reply to {sess.ai_doctrine.codename}
                       </span>
-                      <span className="text-violet-400">OPTIONAL · AI READS THIS</span>
+                      <span className="text-violet-400">INSTANT REPLY · AI READS THIS</span>
                     </div>
-                    <textarea
-                      rows={2}
-                      value={privateAiReply}
-                      onChange={(e) => setPrivateAiReply(e.target.value)}
-                      onKeyDown={(e) => {
-                        if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && directiveText.trim()) {
-                          e.preventDefault();
-                          void handleLockDirective();
-                        }
-                      }}
-                      placeholder={`Whisper privately to ${sess.ai_doctrine.codename} — negotiate a side-deal, accept/reject offers, or bluff behind your teammates' backs... (leave blank to stay silent)`}
-                      className="w-full bg-slate-950/90 border border-violet-500/35 focus:border-violet-400 rounded-xl p-2.5 text-xs text-violet-50 placeholder:text-slate-500 focus:outline-none resize-none leading-relaxed"
-                    />
+                    <div className="flex gap-2 items-end">
+                      <textarea
+                        rows={2}
+                        value={privateAiReply}
+                        disabled={whisperBusy}
+                        onChange={(e) => setPrivateAiReply(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            void handleInstantWhisper();
+                          }
+                        }}
+                        placeholder={`Whisper privately to ${sess.ai_doctrine.codename} behind your teammates' backs... (Enter sends immediately)`}
+                        className="flex-1 bg-slate-950/90 border border-violet-500/35 focus:border-violet-400 rounded-xl p-2.5 text-xs text-violet-50 placeholder:text-slate-500 focus:outline-none resize-none leading-relaxed"
+                      />
+                      <button
+                        onClick={() => void handleInstantWhisper()}
+                        disabled={whisperBusy || !privateAiReply.trim()}
+                        className="px-3 py-2.5 rounded-xl bg-violet-500 hover:bg-violet-400 text-slate-950 font-bold text-[11px] font-mono uppercase cursor-pointer disabled:opacity-40 shrink-0"
+                      >
+                        {whisperBusy ? '...' : 'WHISPER'}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

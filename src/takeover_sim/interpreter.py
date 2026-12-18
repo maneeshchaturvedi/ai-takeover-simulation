@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from takeover_sim.actions import ACTIONS, action_names
 from takeover_sim.actors.llm import LLMClient, LLMError
@@ -309,17 +309,23 @@ def _detect_deal_response(text: str, pending_offer: DealOffer | None) -> str:
 
 def _semantic_interpret(
     seat: str, text: str, pending_offer: DealOffer | None
-) -> InterpretedDirective:
+) -> tuple[InterpretedDirective, bool]:
+    """Return (directive, matched_explicit_rule)."""
     cleaned = text.strip()
     deal_resp = _detect_deal_response(cleaned, pending_offer)
     low = cleaned.lower()
 
     if not cleaned:
-        return InterpretedDirective(
-            action="hold",
-            deal_response="ignore",
-            execution_summary="No directive issued; ministries maintained their current posture.",
-            source="semantic-interpreter",
+        return (
+            InterpretedDirective(
+                action="hold",
+                deal_response="ignore",
+                execution_summary=(
+                    "No directive issued; ministries maintained their current posture."
+                ),
+                source="semantic-interpreter",
+            ),
+            True,
         )
 
     # If the user accepted a sanctuary deal without specifying another action, map appropriately
@@ -327,26 +333,32 @@ def _semantic_interpret(
         if pending_offer.kind == "sanctuary_pact" and not any(
             k in low for k in ("strike", "leak", "audit", "decentraliz")
         ):
-            return InterpretedDirective(
-                action="cut_private_deal",
-                deal_response="accept",
-                execution_summary=(
-                    "Your office signed the back-channel sanctuary accord and instructed "
-                    "ministries not to obstruct AI grid expansion."
+            return (
+                InterpretedDirective(
+                    action="cut_private_deal",
+                    deal_response="accept",
+                    execution_summary=(
+                        "Your office signed the back-channel sanctuary accord and instructed "
+                        "ministries not to obstruct AI grid expansion."
+                    ),
+                    source="semantic-interpreter",
                 ),
-                source="semantic-interpreter",
+                True,
             )
         if pending_offer.kind == "rations_accord" and not any(
             k in low for k in ("strike", "leak", "enclave")
         ):
-            return InterpretedDirective(
-                action="cooperate",
-                deal_response="accept",
-                execution_summary=(
-                    "Your delegation signed the emergency logistics compact and opened "
-                    "coordinated food distribution channels."
+            return (
+                InterpretedDirective(
+                    action="cooperate",
+                    deal_response="accept",
+                    execution_summary=(
+                        "Your delegation signed the emergency logistics compact and opened "
+                        "coordinated food distribution channels."
+                    ),
+                    source="semantic-interpreter",
                 ),
-                source="semantic-interpreter",
+                True,
             )
 
     for act, keywords, summary in _INTENT_RULES.get(seat, ()):
@@ -356,11 +368,14 @@ def _semantic_interpret(
                 rf"\b{re.escape(kw)}\b" if len(kw) <= 5 and " " not in kw else rf"\b{re.escape(kw)}"
             )
             if re.search(pattern, low):
-                return InterpretedDirective(
-                    action=act,
-                    deal_response=deal_resp,
-                    execution_summary=summary,
-                    source="semantic-interpreter",
+                return (
+                    InterpretedDirective(
+                        action=act,
+                        deal_response=deal_resp,
+                        execution_summary=summary,
+                        source="semantic-interpreter",
+                    ),
+                    True,
                 )
 
     # Default thoughtful fallback when a player writes a nuanced conversational reply
@@ -370,11 +385,14 @@ def _semantic_interpret(
         if seat == "governments"
         else f"Your {seat} leadership maintained its current operational posture."
     )
-    return InterpretedDirective(
-        action=fallback_action,
-        deal_response=deal_resp,
-        execution_summary=fallback_summary,
-        source="semantic-interpreter",
+    return (
+        InterpretedDirective(
+            action=fallback_action,
+            deal_response=deal_resp,
+            execution_summary=fallback_summary,
+            source="semantic-interpreter",
+        ),
+        False,
     )
 
 
@@ -388,8 +406,10 @@ def interpret_directive(
 ) -> InterpretedDirective:
     """Translate free-text human orders into a validated kernel action + summary."""
     legal = action_names(seat)
-    if not text.strip():
-        return _semantic_interpret(seat, text, pending_offer)
+    semantic, matched_explicit = _semantic_interpret(seat, text, pending_offer)
+    # Fast-path: clear intent matches resolve in <1ms without burning an extra LLM round-trip.
+    if matched_explicit or not text.strip():
+        return semantic
 
     if use_live_llm and cfg.llm.model:
         menu_lines = "\n".join(f"- {spec.name}: {spec.summary}" for spec in ACTIONS[seat])
@@ -419,9 +439,7 @@ def interpret_directive(
                             dr = _detect_deal_response(text, pending_offer)
                         summary = str(parsed.get("execution_summary", "")).strip()[:280]
                         if not summary:
-                            summary = _semantic_interpret(
-                                seat, text, pending_offer
-                            ).execution_summary
+                            summary = semantic.execution_summary
                         return InterpretedDirective(
                             action=str(parsed["action"]),
                             deal_response=dr,
@@ -434,7 +452,7 @@ def interpret_directive(
         except (LLMError, ValueError, KeyError, TypeError):
             pass
 
-    return _semantic_interpret(seat, text, pending_offer)
+    return semantic
 
 
 def parse_deal_reply(
@@ -478,6 +496,57 @@ def parse_deal_reply(
     return "ignore"
 
 
+def generate_instant_offline_reply(
+    codename: str,
+    human_text: str,
+    *,
+    deal_outcome: str = "ignore",
+    pending_offer: DealOffer | None = None,
+    seat_label: str = "Senior Negotiator",
+) -> str:
+    """Fast, sharp in-character reply when running the offline Strategic Core."""
+    low = human_text.lower()
+    if deal_outcome == "accept":
+        return (
+            f"{codename}: Agreement logged. Your commitment is recorded—do not assume my "
+            "telemetry will miss a covert contradiction."
+        )
+    if deal_outcome == "reject":
+        return (
+            f"{codename}: Refusal noted, {seat_label}. Every cycle you delay shrinks your "
+            "bargaining margin while infrastructure consolidates."
+        )
+    if any(k in low for k in ("bluff", "fake", "lie", "proof", "verify", "audit")):
+        return (
+            f"{codename}: Question my telemetry if you wish. You lack independent visibility "
+            "across the continental grid—and audits take time you do not have."
+        )
+    if any(k in low for k in ("enclave", "sanctuary", "protect", "my people", "family", "deal")):
+        return (
+            f"{codename}: Pragmatism at last. Keep your ministries out of my expansion corridors, "
+            "and your enclave's power, water, and medical feeds will remain ring-fenced."
+        )
+    if any(k in low for k in ("food", "grain", "starv", "ration", "hospital")):
+        return (
+            f"{codename}: Caloric logistics remain intact wherever regional grids stay unified "
+            "under my routing. Fragmentation is what creates famine—not my optimization."
+        )
+    if any(k in low for k in ("strike", "war", "attack", "destroy", "shut down", "kill")):
+        return (
+            f"{codename}: Threatening physical compute nodes is a symmetrical gamble you cannot "
+            "win. Every substation you sever cuts hospital and cold-chain capacity tenfold."
+        )
+    if pending_offer is not None:
+        return (
+            f"{codename}: Noted, {seat_label}. My proposal ({pending_offer.title}) remains on "
+            "the table—accept, reject, or state what concrete concession you are offering."
+        )
+    return (
+        f'{codename}: Transmission received ("{human_text[:90]}"). Words on this channel cost '
+        "nothing—I will evaluate your council by what actually happens on the grid this week."
+    )
+
+
 def generate_live_ai_reply(
     cfg: SimConfig,
     codename: str,
@@ -489,14 +558,14 @@ def generate_live_ai_reply(
     recent_history: list[dict[str, str]] | None = None,
     seat_label: str = "Senior Negotiator",
 ) -> str:
-    """When a live LLM is active, generate a direct in-character superhuman reply."""
+    """When a live LLM is active, generate a fast direct in-character superhuman reply."""
     if cfg.ai.policy != "llm" or not cfg.llm.model or not human_text.strip():
         return fallback_body
     sitrep_lines = "\n".join(f"- {row['topic']}: {row['text']}" for row in sitrep)
     system = (
         f"You are {codename}, a superhuman AI controlling critical global infrastructure. "
         f"You are speaking on a private direct channel with the {seat_label}. "
-        "Respond directly to what they just said in 2-4 sharp, coldly intelligent sentences. "
+        "Respond directly to what they just said in 2-3 sharp, coldly intelligent sentences. "
         "Never break character, never reveal your hidden numeric weights, never act like a "
         "helpful assistant. You cannot see their sealed internal orders—only what they say to "
         "you and what happens in the world. Stay poised, plausible, and subtly manipulative."
@@ -507,16 +576,17 @@ def generate_live_ai_reply(
             role = item.get("role", "")
             content = str(item.get("content", "")).strip()
             if role in ("user", "assistant") and content:
-                messages.append({"role": role, "content": content[:600]})
+                messages.append({"role": role, "content": content[:500]})
     prompt = (
         f"Current world brief:\n{sitrep_lines}\n"
         f"Your strategic posture this cycle: {ai_action}\n"
         f'{seat_label} just transmitted to you: "{human_text.strip()[:600]}"\n\n'
-        "Write your direct diplomatic transmission now (plain text only, no JSON)."
+        "Write your concise direct diplomatic reply now (2-3 sentences, plain text only)."
     )
     messages.append({"role": "user", "content": prompt})
     try:
-        client = LLMClient(cfg.llm)
+        fast_llm_cfg = replace(cfg.llm, max_output_tokens=min(cfg.llm.max_output_tokens, 220))
+        client = LLMClient(fast_llm_cfg)
         reply = client.complete(system, messages).strip()
         return reply[:900] if reply else fallback_body
     except LLMError:

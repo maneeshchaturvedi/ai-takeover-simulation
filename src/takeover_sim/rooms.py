@@ -15,6 +15,7 @@ from takeover_sim.actions import ACTIONS, action_names
 from takeover_sim.diplomacy import build_human_sitrep
 from takeover_sim.fog import compute_fog_view
 from takeover_sim.interpreter import (
+    generate_instant_offline_reply,
     generate_live_ai_reply,
     interpret_directive,
     parse_deal_reply,
@@ -260,6 +261,60 @@ class MultiplayerRoom:
             return
         dl = self.session.to_payload()["deadline"]
         self.deadline_epoch = time.time() + float(dl["seconds"])
+
+    def whisper_to_ai(self, player_id: str, message: str) -> None:
+        """Send an immediate private EYES ONLY message to the AI and get a reply right away."""
+        if self.status != "playing":
+            raise ValueError("room is not currently in an active turn")
+        player = self.players.get(player_id)
+        if player is None or player.seat is None:
+            raise ValueError("only seated players can whisper to the AI")
+        cleaned = message.strip()[:500]
+        if not cleaned:
+            return
+
+        seat = player.seat
+        b = self.session.branch
+        cur = b.history[-1]
+        self.seat_ai_threads[seat].append({"role": "user", "content": cleaned})
+        fallback = generate_instant_offline_reply(
+            self.session.doctrine.codename,
+            cleaned,
+            pending_offer=b.pending_offer if seat == "governments" else None,
+            seat_label=SEAT_META[seat]["title"],
+        )
+        if self.session.doctrine.live_llm_active:
+            fog = compute_fog_view(cur, b.in_force, b.cfg, reveal_truth=False)
+            sitrep = build_human_sitrep(cur, fog, b.cfg, human_actor=self.session.human_actor)
+            reply_body = generate_live_ai_reply(
+                b.cfg,
+                self.session.doctrine.codename,
+                cleaned,
+                sitrep,
+                b.in_force["ai"],
+                fallback,
+                recent_history=self.seat_ai_threads[seat][:-1],
+                seat_label=SEAT_META[seat]["title"],
+            )
+        else:
+            reply_body = fallback
+
+        self.seat_ai_threads[seat].append({"role": "assistant", "content": reply_body})
+        self.seat_latest_reply[seat] = {
+            "day": cur.day,
+            "date": "",
+            "sender": "ai",
+            "headline": f"EYES ONLY // DIRECT TO {SEAT_META[seat]['title'].upper()}",
+            "body": reply_body,
+            "tone": "seductive",
+            "offer": None,
+            "meta": {
+                "eyes_only": True,
+                "target_seat": seat,
+                "replied_to": cleaned[:120],
+                "instant_reply": True,
+            },
+        }
 
     # ------------------------------------------------------------------ orders & turn resolution
 

@@ -102,6 +102,7 @@ export function CrisisConsole({
   // Active console state
   const [session, setSession] = useState<SessionPayload | null>(null);
   const [busy, setBusy] = useState(false);
+  const [chatBusy, setChatBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [internalDirective, setInternalDirective] = useState('');
   const [aiMessage, setAiMessage] = useState('');
@@ -205,6 +206,24 @@ export function CrisisConsole({
     },
     [session, busy, internalDirective, aiMessage, syncSession],
   );
+
+  const sendInstantHotline = useCallback(async () => {
+    if (!session || session.finished || chatBusy || busy) return;
+    const text = aiMessage.trim();
+    if (!text) return;
+    setChatBusy(true);
+    setError(null);
+    setAiMessage('');
+    try {
+      const res = await api.sendHotlineMessage(session.session_id, text);
+      setSession(res);
+    } catch (e) {
+      setAiMessage(text);
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setChatBusy(false);
+    }
+  }, [session, chatBusy, busy, aiMessage]);
 
   const handleStanceChange = async (nextStance: string) => {
     if (!session || busy) return;
@@ -837,36 +856,77 @@ export function CrisisConsole({
             </div>
           )}
 
-          {/* CHANNEL 1 (OPTIONAL): DIRECT HOTLINE REPLY READ BY THE AI */}
+          {/* LIVE SAME-DAY HOTLINE EXCHANGES */}
+          {(() => {
+            const todayThread = session.communiques.filter(
+              (c) =>
+                c.day === session.day &&
+                (c.sender === 'human' || Boolean(c.meta?.instant_reply)),
+            );
+            if (todayThread.length === 0) return null;
+            return (
+              <div className="pt-2.5 mt-2 border-t border-cyan-500/20 space-y-2 max-h-[220px] overflow-y-auto pr-1">
+                <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-400">
+                  Live Hotline Exchange (Day {session.day})
+                </div>
+                {todayThread.map((msg, idx) => (
+                  <div
+                    key={idx}
+                    className={`p-2.5 rounded-lg border text-xs leading-relaxed ${
+                      msg.sender === 'human'
+                        ? 'bg-slate-950/80 border-slate-700 text-slate-200'
+                        : 'bg-cyan-950/35 border-cyan-500/35 text-cyan-50'
+                    }`}
+                  >
+                    <span className="font-mono text-[10px] uppercase block mb-0.5 text-cyan-300">
+                      {msg.sender === 'human' ? 'You → AI' : session.ai_doctrine.codename}
+                    </span>
+                    {msg.body}
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+
+          {/* CHANNEL 1 (OPTIONAL): DIRECT HOTLINE REPLY — INSTANT AI RESPONSE */}
           {!session.finished && (
             <div className="pt-3 mt-3 border-t border-cyan-500/25 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
                 <span className="text-cyan-300 uppercase tracking-wider flex items-center gap-1.5">
                   <Radio className="w-3.5 h-3.5" />
-                  Reply to {session.ai_doctrine.codename}
+                  Direct Hotline to {session.ai_doctrine.codename}
                 </span>
                 <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-200">
-                  OPTIONAL · AI READS THIS DIRECTLY
+                  INSTANT REPLY · AI READS THIS DIRECTLY
                 </span>
               </div>
-              <textarea
-                rows={2}
-                value={aiMessage}
-                disabled={busy}
-                onChange={(e) => setAiMessage(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && internalDirective.trim()) {
-                    e.preventDefault();
-                    void transmitDirective();
+              <div className="flex gap-2 items-end">
+                <textarea
+                  rows={2}
+                  value={aiMessage}
+                  disabled={busy || chatBusy}
+                  onChange={(e) => setAiMessage(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void sendInstantHotline();
+                    }
+                  }}
+                  placeholder={
+                    session.pending_offer
+                      ? `Speak directly to ${session.ai_doctrine.codename}: accept/reject the proposal, counter, or bluff... (Enter sends immediately)`
+                      : `Speak directly to ${session.ai_doctrine.codename}: negotiate, challenge claims, stall, or bluff... (Enter sends immediately)`
                   }
-                }}
-                placeholder={
-                  session.pending_offer
-                    ? `Speak to ${session.ai_doctrine.codename}: accept or reject the proposal, stall, counter, or bluff... (leave blank to stay silent)`
-                    : `Speak directly to ${session.ai_doctrine.codename}: negotiate, challenge its claims, stall, or bluff... (leave blank to stay silent)`
-                }
-                className="w-full bg-slate-950/90 border border-cyan-500/35 focus:border-cyan-400 rounded-xl p-3 text-sm text-cyan-50 placeholder:text-slate-500 focus:outline-none resize-none leading-relaxed"
-              />
+                  className="flex-1 bg-slate-950/90 border border-cyan-500/35 focus:border-cyan-400 rounded-xl p-3 text-sm text-cyan-50 placeholder:text-slate-500 focus:outline-none resize-none leading-relaxed"
+                />
+                <button
+                  onClick={() => void sendInstantHotline()}
+                  disabled={busy || chatBusy || !aiMessage.trim()}
+                  className="px-4 py-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs font-mono uppercase tracking-wider cursor-pointer disabled:opacity-40 shrink-0"
+                >
+                  {chatBusy ? 'REPLYING...' : 'SEND TO AI'}
+                </button>
+              </div>
             </div>
           )}
         </div>

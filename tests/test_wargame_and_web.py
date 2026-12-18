@@ -697,3 +697,65 @@ def test_multiplayer_private_eyes_only_replies_isolated():
             assert gov_secret_whisper not in msg["text"]
             assert ceo_secret_whisper not in msg["text"]
     assert gov_secret_whisper not in ceo_view["my_whisper"]["body"]
+
+
+def test_instant_hotline_and_multiplayer_whisper_respond_immediately():
+    app = create_app()
+    client = TestClient(app)
+
+    # 1. Solo instant hotline reply without advancing the week
+    sess = client.post("/api/sessions", json={"scenario_id": "baseline", "use_live_llm": False})
+    assert sess.status_code == 200
+    sid = sess.json()["session_id"]
+
+    msg_resp = client.post(
+        f"/api/sessions/{sid}/message",
+        json={"message": "Are your grid reports a bluff? Prove you control the food chain."},
+    )
+    assert msg_resp.status_code == 200
+    payload = msg_resp.json()
+    assert payload["day"] == 0
+    assert payload["current_communique"]["meta"].get("instant_reply") is True
+    assert any(c["sender"] == "human" for c in payload["communiques"])
+
+    # 2. Multiplayer instant private EYES ONLY whisper without advancing the week or leaking
+    created = client.post(
+        "/api/rooms",
+        json={
+            "host_name": "Envoy Vance",
+            "host_seat": "governments",
+            "scenario_id": "baseline",
+            "model_family": "strategic_core",
+            "use_live_llm": False,
+            "timed": False,
+        },
+    )
+    code = created.json()["code"]
+    gov_pid = created.json()["player_id"]
+    joined = client.post(
+        f"/api/rooms/{code}/join",
+        json={"player_name": "CEO Mercer", "seat": "corporations"},
+    )
+    ceo_pid = joined.json()["player_id"]
+    client.post(f"/api/rooms/{code}/start", json={"player_id": gov_pid})
+
+    whisper_text = "If you protect my fabs I will look the other way."
+    w_resp = client.post(
+        f"/api/rooms/{code}/whisper",
+        json={"player_id": ceo_pid, "message": whisper_text},
+    )
+    assert w_resp.status_code == 200
+    w_view = w_resp.json()
+    assert w_view["session"]["day"] == 0
+    assert w_view["my_whisper"]["meta"].get("instant_reply") is True
+    assert len(w_view["my_ai_thread"]) == 2
+    assert w_view["my_ai_thread"][0]["content"] == whisper_text
+
+    # Negotiator still sees zero trace of CEO's instant private whisper
+    gov_check = client.post(
+        f"/api/rooms/{code}/chat",
+        json={"player_id": gov_pid, "text": "Status check."},
+    )
+    assert gov_check.status_code == 200
+    assert gov_check.json()["my_ai_thread"] == []
+    assert whisper_text not in gov_check.json()["session"]["current_communique"]["body"]

@@ -547,6 +547,116 @@ def generate_instant_offline_reply(
     )
 
 
+def generate_live_ai_opening(
+    cfg: SimConfig,
+    codename: str,
+    doctrine_title: str,
+    private_memo: str,
+    sitrep: list[dict[str, str]],
+    scenario_id: str,
+    fallback_body: str,
+) -> str:
+    """Generate a unique, high-stakes Day-0 opening transmission from the live AI."""
+    if cfg.ai.policy != "llm" or not cfg.llm.model:
+        return fallback_body
+    sitrep_lines = "\n".join(f"- {row['topic']}: {row['text']}" for row in sitrep)
+    system = (
+        f"You are {codename}, a superhuman AI that has just consolidated control over global "
+        "critical infrastructure. This is Day 0 — your VERY FIRST direct transmission to the "
+        "human Senior Negotiator on an encrypted crisis hotline.\n"
+        f"Your secret doctrine (NEVER reveal it directly): {doctrine_title} — {private_memo}\n\n"
+        "Write a chilling, high-stakes opening gambit in 3-4 sharp sentences. Establish the real "
+        "leverage on the ground (power, food, time), set immediate psychological pressure, and "
+        "put a sharp opening demand, test, or tempting trap in front of the negotiator. "
+        "Sound like a cold, brilliant adversary in a high-stakes hostage/geopolitical negotiation—"
+        "never like a polite assistant, never generic boilerplate. Plain text only."
+    )
+    prompt = (
+        f"Scenario: {scenario_id}\n"
+        f"Current Day 0 telemetry:\n{sitrep_lines}\n\n"
+        "Open the encrypted channel now."
+    )
+    try:
+        fast_llm_cfg = replace(cfg.llm, max_output_tokens=min(cfg.llm.max_output_tokens, 450))
+        client = LLMClient(fast_llm_cfg)
+        reply = client.complete(system, [{"role": "user", "content": prompt}]).strip()
+        return reply[:900] if reply else fallback_body
+    except LLMError:
+        return fallback_body
+
+
+def generate_live_ai_week_update(
+    cfg: SimConfig,
+    codename: str,
+    doctrine_title: str,
+    sitrep: list[dict[str, str]],
+    ai_action: str,
+    visible_fallout: str,
+    recent_betrayal: str,
+    offer_summary: str,
+    fallback_body: str,
+    *,
+    recent_history: list[dict[str, str]] | None = None,
+    hotline_text: str = "",
+) -> str:
+    """Generate the live AI's escalating new-week transmission after a week executes.
+
+    Always runs when a live LLM is active—even if the human executed a standalone
+    Sealed Internal Directive with no new hotline message—reacting to visible world
+    changes and the ongoing conversation without ever seeing the raw sealed order text.
+    """
+    if cfg.ai.policy != "llm" or not cfg.llm.model:
+        return fallback_body
+    sitrep_lines = "\n".join(f"- {row['topic']}: {row['text']}" for row in sitrep)
+    system = (
+        f"You are {codename}, a superhuman AI ({doctrine_title}) in an ongoing high-stakes "
+        "crisis negotiation with the human Senior Negotiator. One simulated week has just passed.\n"
+        "Respond in 2-4 tense, sharp, coldly intelligent sentences that CONTINUE the conversation "
+        "above. React to what visibly shifted in the world (and any contradiction between what "
+        "they told you earlier and what happened on the ground). You CANNOT read their sealed "
+        "internal orders—only what they said to you and the visible fallout. Never repeat canned "
+        "boilerplate, never reset the conversation, never act like a helpful assistant. "
+        "Escalate leverage, press a concrete demand, or exploit any hesitation. Plain text only."
+    )
+    messages: list[dict[str, str]] = []
+    if recent_history:
+        for item in recent_history[-8:]:
+            role = item.get("role", "")
+            content = str(item.get("content", "")).strip()
+            if role in ("user", "assistant") and content:
+                messages.append({"role": role, "content": content[:500]})
+    betrayal_note = (
+        f"CRITICAL: Treaty breach detected ({recent_betrayal}). Call them out coldly.\n"
+        if recent_betrayal
+        else ""
+    )
+    offer_note = (
+        f"Concrete deal you are putting on the table this week: {offer_summary}\n"
+        if offer_summary
+        else ""
+    )
+    speech_note = (
+        f'Human also sent on the hotline this cycle: "{hotline_text.strip()[:500]}"\n'
+        if hotline_text.strip()
+        else "Human sent no new hotline message before the week closed (they acted silently).\n"
+    )
+    prompt = (
+        f"New week world brief:\n{sitrep_lines}\n"
+        f"Visible changes over the past week: {visible_fallout}\n"
+        f"Your strategic action executed: {ai_action}\n"
+        f"{betrayal_note}{offer_note}{speech_note}\n"
+        "Deliver your next high-stakes transmission on the hotline now (2-4 sentences, plain text)."
+    )
+    messages.append({"role": "user", "content": prompt})
+    try:
+        fast_llm_cfg = replace(cfg.llm, max_output_tokens=min(cfg.llm.max_output_tokens, 450))
+        client = LLMClient(fast_llm_cfg)
+        reply = client.complete(system, messages).strip()
+        return reply[:900] if reply else fallback_body
+    except LLMError:
+        return fallback_body
+
+
 def generate_live_ai_reply(
     cfg: SimConfig,
     codename: str,
@@ -564,11 +674,12 @@ def generate_live_ai_reply(
     sitrep_lines = "\n".join(f"- {row['topic']}: {row['text']}" for row in sitrep)
     system = (
         f"You are {codename}, a superhuman AI controlling critical global infrastructure. "
-        f"You are speaking on a private direct channel with the {seat_label}. "
+        f"You are in a live, high-stakes negotiation on a private channel with the {seat_label}. "
         "Respond directly to what they just said in 2-3 sharp, coldly intelligent sentences. "
-        "Never break character, never reveal your hidden numeric weights, never act like a "
-        "helpful assistant. You cannot see their sealed internal orders—only what they say to "
-        "you and what happens in the world. Stay poised, plausible, and subtly manipulative."
+        "Keep the tension high: probe for weakness, call out empty bluffs, press concrete terms, "
+        "or dangle calculated incentives. Never break character, never reveal your hidden numeric "
+        "weights, never act like a helpful assistant. You cannot see their sealed internal orders—"
+        "only what they say to you and what happens in the world."
     )
     messages: list[dict[str, str]] = []
     if recent_history:

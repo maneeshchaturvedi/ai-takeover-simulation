@@ -64,7 +64,9 @@ from takeover_sim.engine import DecisionRecord, Event, _detect_events
 from takeover_sim.fog import MASKED_AI_ACTIONS, compute_fog_view
 from takeover_sim.interpreter import (
     generate_instant_offline_reply,
+    generate_live_ai_opening,
     generate_live_ai_reply,
+    generate_live_ai_week_update,
     interpret_directive,
     parse_deal_reply,
 )
@@ -331,6 +333,7 @@ class Branch:
     ending: EndingResult | None = None
     breakthroughs: list[BreakthroughRecord] = field(default_factory=list)
     last_breakthrough_turn: int = 0
+    rejected_offer_kinds: set[str] = field(default_factory=set)
     turn_log: list[dict[str, Any]] = field(default_factory=list)
     checkpoints: list[TurnCheckpoint] = field(default_factory=list)
 
@@ -420,7 +423,30 @@ class SimulationSession:
             [],
             human_actor=self.human_actor,
             turn_index=0,
+            codename=self.doctrine.codename,
         )
+        if self.doctrine.live_llm_active:
+            open_fog = compute_fog_view(st, in_force, cfg, reveal_truth=False)
+            open_sitrep = build_human_sitrep(st, open_fog, cfg, human_actor=self.human_actor)
+            live_opening = generate_live_ai_opening(
+                cfg,
+                self.doctrine.codename,
+                self.doctrine.doctrine_title,
+                self.doctrine.private_memo,
+                open_sitrep,
+                self.scenario_id,
+                opening.body,
+            )
+            opening = Communique(
+                day=opening.day,
+                date=opening.date,
+                sender=opening.sender,
+                headline=f"ENCRYPTED HOTLINE // {self.doctrine.codename}",
+                body=live_opening,
+                tone=opening.tone,
+                offer=opening.offer,
+                meta={**opening.meta, "live_generated": True},
+            )
         branch = Branch(
             id=branch_id,
             label=label,
@@ -565,6 +591,7 @@ class SimulationSession:
                 )
                 b.pending_offer = None
             elif deal_response == "reject":
+                b.rejected_offer_kinds.add(b.pending_offer.kind)
                 b.dispatches.append(
                     {
                         "day": day,
@@ -806,6 +833,14 @@ class SimulationSession:
             + (f" {' '.join(audit_notes)}" if audit_notes else "")
         )
 
+        # Collect all human hotline speech from this week (including instant hotline messages!)
+        week_speech_parts = [
+            c.body for c in b.communiques if c.day == day and c.sender == "human" and c.body.strip()
+        ]
+        recorded_ai_speech = (
+            " | ".join(week_speech_parts)[:400] if week_speech_parts else hotline_text[:400]
+        )
+
         # Record structured turn entry for visual swimlane timeline & week deltas
         b.turn_log.append(
             {
@@ -815,7 +850,7 @@ class SimulationSession:
                 "date": end_iso,
                 "actions": dict(b.in_force),
                 "human_text": internal_text[:400],
-                "ai_message": hotline_text[:400],
+                "ai_message": recorded_ai_speech,
                 "execution_summary": execution_summary,
                 "fallout": fallout_text,
                 "markers": turn_markers,
@@ -890,7 +925,7 @@ class SimulationSession:
                 }
             )
         else:
-            # Generate next AI diplomatic communiqué & deal offer (reads ONLY hotline_text!)
+            # Generate next AI diplomatic communiqué (reads ONLY hotline speech + visible fallout!)
             comm = generate_ai_communique(
                 cur,
                 end_iso,
@@ -901,8 +936,10 @@ class SimulationSession:
                 human_message=hotline_text,
                 recent_betrayal=recent_betrayal,
                 turn_index=b.decision_index,
+                rejected_offer_kinds=b.rejected_offer_kinds,
+                codename=self.doctrine.codename,
             )
-            if self.doctrine.live_llm_active and hotline_text:
+            if self.doctrine.live_llm_active:
                 live_fog = compute_fog_view(cur, b.in_force, cfg, reveal_truth=False)
                 live_sitrep = build_human_sitrep(cur, live_fog, cfg, human_actor=self.human_actor)
                 convo_hist = [
@@ -910,17 +947,31 @@ class SimulationSession:
                         "role": "assistant" if c.sender == "ai" else "user",
                         "content": c.body,
                     }
-                    for c in b.communiques[-6:]
+                    for c in b.communiques[-8:]
                     if c.sender in ("ai", "human")
                 ]
-                live_body = generate_live_ai_reply(
+                # Visible fallout ONLY — never pass the raw sealed internal directive!
+                visible_only = (
+                    "Over the past week, "
+                    + ", ".join(fallout_bits)
+                    + "."
+                    + (f" {' '.join(audit_notes)}" if audit_notes else "")
+                )
+                offer_hint = (
+                    f"{comm.offer.title}: {comm.offer.pitch}" if comm.offer is not None else ""
+                )
+                live_body = generate_live_ai_week_update(
                     cfg,
                     self.doctrine.codename,
-                    hotline_text,
+                    self.doctrine.doctrine_title,
                     live_sitrep,
                     b.in_force["ai"],
+                    visible_only,
+                    recent_betrayal,
+                    offer_hint,
                     comm.body,
                     recent_history=convo_hist,
+                    hotline_text=hotline_text,
                 )
                 comm = Communique(
                     day=comm.day,
@@ -930,7 +981,7 @@ class SimulationSession:
                     body=live_body,
                     tone=comm.tone,
                     offer=comm.offer,
-                    meta=comm.meta,
+                    meta={**comm.meta, "live_generated": True},
                 )
             b.communiques.append(comm)
             if comm.offer is not None:
@@ -979,6 +1030,7 @@ class SimulationSession:
                 )
                 b.pending_offer = None
             elif deal_outcome == "reject":
+                b.rejected_offer_kinds.add(b.pending_offer.kind)
                 b.dispatches.append(
                     {
                         "day": day,
@@ -1374,7 +1426,7 @@ class SimulationSession:
             "negotiator_fate": fate,
             "pending_offer": b.pending_offer.to_dict() if b.pending_offer is not None else None,
             "treaties": [t.to_dict() for t in b.treaties],
-            "communiques": [c.to_dict() for c in b.communiques[-24:]],
+            "communiques": [c.to_dict() for c in b.communiques[-40:]],
             "dispatches": b.dispatches[-40:],
             "decisions": [d.__dict__ for d in b.decisions[-48:]],
             "events": [e.__dict__ for e in b.events],

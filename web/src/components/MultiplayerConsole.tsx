@@ -85,8 +85,13 @@ export function MultiplayerConsole({ schema, initialRoomCode, onBackToSolo }: Pr
     ws.onmessage = (evt) => {
       try {
         const msg = JSON.parse(evt.data) as { type: string; room?: RoomView; detail?: string };
-        if (msg.type === 'room_state' && msg.room) setRoom(msg.room);
-        else if (msg.type === 'error' && msg.detail) setError(msg.detail);
+        if (msg.type === 'room_state' && msg.room) {
+          setRoom(msg.room);
+          setWhisperBusy(false);
+        } else if (msg.type === 'error' && msg.detail) {
+          setError(msg.detail);
+          setWhisperBusy(false);
+        }
       } catch {
         // ignore malformed frame
       }
@@ -196,13 +201,14 @@ export function MultiplayerConsole({ schema, initialRoomCode, onBackToSolo }: Pr
     setWhisperBusy(true);
     setError(null);
     try {
-      if (!sendWs({ type: 'whisper_ai', message: text })) {
+      const sentViaWs = sendWs({ type: 'whisper_ai', message: text });
+      if (!sentViaWs) {
         setRoom(await api.whisperRoomAi(room.code, playerId, text));
+        setWhisperBusy(false);
       }
     } catch (e) {
       setPrivateAiReply(text);
       setError(e instanceof Error ? e.message : String(e));
-    } finally {
       setWhisperBusy(false);
     }
   };

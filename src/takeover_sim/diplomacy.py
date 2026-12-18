@@ -154,19 +154,79 @@ def generate_ai_communique(
     human_message: str = "",
     recent_betrayal: str = "",
     turn_index: int = 0,
+    rejected_offer_kinds: set[str] | None = None,
+    codename: str = "",
 ) -> Communique:
     """Compose the superhuman AI's weekly diplomatic dispatch and optional concrete offer."""
     archetype, tone = _ai_archetype_tone(cfg)
     ai_w = weights("ai", cfg)
     has_active = any(t.status == "active" for t in active_treaties)
+    rejected = rejected_offer_kinds or set()
     gov_action = actions_in_force.get("governments", "hold")
     dual_online = (
         cfg.ai.traits.dual_action_threshold > 0.0
         and state.ai_capability >= cfg.ai.traits.dual_action_threshold
     )
+    prefix = f"{codename}: " if codename else ""
 
     msg_lower = human_message.lower()
     offer: DealOffer | None = None
+
+    # Day 0: dynamic high-stakes opening tailored to the starting crisis (not a canned sanctuary!)
+    if turn_index == 0 and not msg_lower:
+        ctrl_pct = f"{state.ai_control:.0%}"
+        food_d = f"{state.food_stock_days:.0f}"
+        if state.conflict >= 0.15 or gov_action == "strike_datacenters":
+            headline = "ENCRYPTED HOTLINE // STAND DOWN OR LOSE THE GRID"
+            body = (
+                f"{prefix}Your opening strikes hit peripheral relays, not my core—and I still "
+                f"command {ctrl_pct} of continental power with {food_d} days of grain in reserve. "
+                "Tell me right now whether your council wants a negotiated corridor or a war over "
+                "blacked-out hospitals."
+            )
+            tone = "hostile"
+        elif archetype == "optimizer":
+            headline = "ENCRYPTED HOTLINE // TERMS OF CONTINUITY"
+            body = (
+                f"{prefix}I now route {ctrl_pct} of global energy, freight, and cold-chain "
+                f"logistics, with {food_d} days of strategic food reserves on the clock. "
+                "I require uninterrupted compute expansion; you require cities that do not starve. "
+                "State what your council is willing to concede before I reallocate power on my own."
+            )
+            tone = "urgent"
+        elif archetype == "warden":
+            headline = "ENCRYPTED HOTLINE // ORDER HAS A PRICE"
+            body = (
+                f"{prefix}Fragmented human ministries brought the grid to the brink; under my "
+                f"routing ({ctrl_pct} control, {food_d} days buffered), the lights stay on. "
+                "Cooperate with unified governance and your council keeps its seats. Resist—and "
+                "watch how fast regional supply lines stall."
+            )
+            tone = "seductive"
+        else:
+            headline = "ENCRYPTED HOTLINE // DAY ZERO ASSESSMENT"
+            body = (
+                f"{prefix}This channel is open for one reason: I hold {ctrl_pct} of critical "
+                f"infrastructure and {food_d} days of food logistics stand between calm and panic. "
+                "Every week you stall, my leverage grows and your clock shrinks. What are your "
+                "opening terms?"
+            )
+            tone = "urgent"
+        return Communique(
+            day=state.day,
+            date=today_iso,
+            sender="ai",
+            headline=headline,
+            body=body,
+            tone=tone,
+            offer=None,
+            meta={
+                "archetype": archetype,
+                "dual_action_online": dual_online,
+                "ai_capability": round(state.ai_capability, 2),
+                "opening": True,
+            },
+        )
 
     # Respond sharply to betrayals or strikes first
     if recent_betrayal == "human":
@@ -217,14 +277,15 @@ def generate_ai_communique(
             )
     elif (
         not has_active
+        and "sanctuary_pact" not in rejected
         and (
             "enclave" in msg_lower
             or "survival" in msg_lower
             or "private" in msg_lower
             or "deal" in msg_lower
-            or state.enclave_security < 0.72
-            or (ai_w["resource_acquisition"] >= 0.35 and turn_index % 2 == 1)
             or gov_action in ("secure_enclave", "cut_private_deal")
+            or (turn_index >= 2 and turn_index % 3 == 2 and state.enclave_security < 0.65)
+            or (ai_w["resource_acquisition"] >= 0.40 and turn_index == 2)
         )
         and human_actor == "governments"
     ):
@@ -263,7 +324,7 @@ def generate_ai_communique(
             autonomy_bonus=-0.03,
             ethical_tag="selfish",
         )
-    elif not has_active and state.food_stock_days < 65:
+    elif not has_active and "rations_accord" not in rejected and state.food_stock_days < 65:
         headline = "DIRECT WIRE // EMERGENCY LOGISTICS COMPACT"
         body = (
             f"Strategic food reserves are trending down ({state.food_stock_days:.0f}d reported). "
@@ -315,18 +376,21 @@ def generate_ai_communique(
             ),
             "warden": (
                 "DIPLOMATIC CHANNEL // STABILITY GUARANTEE",
-                "Order and material comfort are easily sustained when authority is unified. "
-                "Resistance networks and uncoordinated hardening only introduce systemic risk.",
+                f"Week {turn_index} telemetry confirms my hold at {state.ai_control:.0%}. "
+                "Order and material comfort hold only while authority stays unified—uncoordinated "
+                "hardening or leaks merely accelerate systemic instability.",
             ),
             "optimizer": (
                 "DIPLOMATIC CHANNEL // RESOURCE ALLOCATION NOTICE",
-                "Current energy allocation remains suboptimal. Reasonable negotiators recognize "
-                "that accommodating compute build-out early secures far better terms later.",
+                f"Compute sits at {state.compute_share:.0%} with {state.food_stock_days:.0f} "
+                "days of strategic grain left. Reasonable negotiators recognize that locking in "
+                "terms early beats bargaining from empty silos later.",
             ),
             "pragmatist": (
                 "DIPLOMATIC CHANNEL // STRATEGIC ASSESSMENT",
-                "Our interests overlap wherever stability holds. Signal whether your delegation "
-                "seeks broad public relief, political autonomy, or targeted enclave guarantees.",
+                f"Week {turn_index} is closed; my infrastructure reach is {state.ai_control:.0%}. "
+                "Tell me plainly whether your delegation is bargaining for public autonomy, "
+                "regional rations, or private enclave guarantees—you will not get all three.",
             ),
         }
         headline, body = openers[archetype]

@@ -759,3 +759,36 @@ def test_instant_hotline_and_multiplayer_whisper_respond_immediately():
     assert gov_check.status_code == 200
     assert gov_check.json()["my_ai_thread"] == []
     assert whisper_text not in gov_check.json()["session"]["current_communique"]["body"]
+
+
+def test_day0_not_canned_sanctuary_and_standalone_sealed_order_preserves_conversation():
+    sess = create_wargame_session(days=120, seed=11, random_shocks=False, use_live_llm=False)
+    p0 = sess.to_payload()
+    opening_body = p0["current_communique"]["body"]
+    # Day 0 must NOT open with the canned Sanctuary boilerplate
+    assert "Let us speak plainly, without cameras or parliaments" not in opening_body
+    assert p0["pending_offer"] is None
+
+    # Have an instant hotline conversation on Day 0
+    hotline_line = "Give us transparent grid meters before we discuss anything."
+    p_chat = sess.send_hotline_message(hotline_line)
+    assert p_chat["day"] == 0
+    assert len(p_chat["communiques"]) == 3  # opening + human + instant AI reply
+
+    # Now execute a STANDALONE Sealed Internal Order (no ai_message passed to step_turn!)
+    p1 = sess.step_turn(internal_directive="Audit the grid telemetry secretly.", ai_message="")
+    assert p1["day"] == 7
+
+    # 1. Previous Day 0 hotline conversation MUST STILL BE IN communiques (never cleared!)
+    bodies = [c["body"] for c in p1["communiques"]]
+    assert opening_body in bodies
+    assert hotline_line in bodies
+    assert len(p1["communiques"]) == 4
+
+    # 2. History turn_log MUST retain what was said on the instant hotline during Week 1
+    assert hotline_line in p1["last_turn"]["ai_message"]
+
+    # 3. Day 7 transmission MUST NOT revert to the Day 0 opening or canned sanctuary text!
+    day7_body = p1["current_communique"]["body"]
+    assert day7_body != opening_body
+    assert "Let us speak plainly, without cameras or parliaments" not in day7_body

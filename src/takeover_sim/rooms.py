@@ -276,10 +276,29 @@ class MultiplayerRoom:
         seat = player.seat
         b = self.session.branch
         cur = b.history[-1]
+        deal_outcome = "ignore"
+        if seat == "governments" and b.pending_offer is not None:
+            deal_outcome = parse_deal_reply(
+                cleaned,
+                b.cfg,
+                b.pending_offer,
+                use_live_llm=self.session.doctrine.live_llm_active,
+            )
+            if deal_outcome == "accept":
+                from takeover_sim.diplomacy import treaty_from_offer
+
+                treaty = treaty_from_offer(b.pending_offer, signed_day=cur.day)
+                b.treaties.append(treaty)
+                b.pending_offer = None
+            elif deal_outcome == "reject":
+                b.rejected_offer_kinds.add(b.pending_offer.kind)
+                b.pending_offer = None
+
         self.seat_ai_threads[seat].append({"role": "user", "content": cleaned})
         fallback = generate_instant_offline_reply(
             self.session.doctrine.codename,
             cleaned,
+            deal_outcome=deal_outcome,
             pending_offer=b.pending_offer if seat == "governments" else None,
             seat_label=SEAT_META[seat]["title"],
         )
@@ -428,7 +447,11 @@ class MultiplayerRoom:
             deal_response=gov_deal_response,
         )
 
-        # Generate private EYES ONLY AI replies to any seat that messaged the AI privately
+        # Generate private EYES ONLY AI replies to seats that sent an end-of-turn AI message;
+        # clear stale prior-day instant replies for other seats so fresh weekly whispers surface.
+        for seat in HUMAN_SEATS:
+            if seat not in seat_ai_msgs:
+                self.seat_latest_reply.pop(seat, None)
         b = self.session.branch
         cur = b.history[-1]
         fog = compute_fog_view(cur, b.in_force, b.cfg, reveal_truth=False)

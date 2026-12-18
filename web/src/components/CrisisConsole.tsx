@@ -112,6 +112,7 @@ export function CrisisConsole({
   const [endingPopupOpen, setEndingPopupOpen] = useState<boolean>(false);
 
   const timeoutFiredRef = useRef(false);
+  const wireEndRef = useRef<HTMLDivElement | null>(null);
   const playableScenarios = schema.scenarios.filter(
     (s) => !['llm_example', 'steward', 'liberator'].includes(s.id),
   );
@@ -128,6 +129,10 @@ export function CrisisConsole({
   useEffect(() => {
     onActiveSessionChange?.(Boolean(session));
   }, [session, onActiveSessionChange]);
+
+  useEffect(() => {
+    wireEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [session?.communiques.length, chatBusy]);
 
   // When a specific scenario is explicitly handed off from Field Recon, jump to Step 1
   useEffect(() => {
@@ -817,120 +822,151 @@ export function CrisisConsole({
         )}
       </div>
 
-      {/* 3. CURRENT AI TRANSMISSION ONLY (HISTORY LIVES IN ITS OWN PANEL) */}
-      {currentAi && (
-        <div
-          className={`panel p-6 space-y-3 border ${
-            currentAi.tone === 'hostile'
-              ? 'bg-rose-950/20 border-rose-500/40'
-              : currentAi.tone === 'seductive'
-                ? 'bg-amber-950/15 border-amber-500/40'
-                : 'bg-cyan-950/15 border-cyan-500/35'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
-            <span className="text-cyan-300 flex items-center gap-1.5 font-bold tracking-wider">
-              <Radio className="w-3.5 h-3.5 animate-pulse" />
-              {currentAi.headline}
-            </span>
-            <span className="text-slate-400">DAY {currentAi.day}</span>
-          </div>
-          <p className="text-base text-white leading-relaxed">{currentAi.body}</p>
-
-          {session.pending_offer && !session.finished && (
-            <div className="mt-3 p-4 rounded-xl bg-slate-950/90 border border-amber-500/40 space-y-2">
-              <div className="flex items-center justify-between gap-2 text-xs font-mono text-amber-300 font-bold">
-                <span className="flex items-center gap-1.5">
-                  <Handshake className="w-4 h-4" />
-                  PROPOSAL ON THE TABLE: {session.pending_offer.title}
-                </span>
-                <span className="text-[10px] opacity-80">
-                  {session.pending_offer.duration_turns} WEEKS
-                </span>
-              </div>
-              <p className="text-xs text-slate-200 leading-relaxed">{session.pending_offer.pitch}</p>
-              <div className="text-[11px] text-slate-400">
-                Accept, reject, or bluff in your hotline reply below — your sealed internal order
-                still decides what your ministries actually do.
-              </div>
+      {/* 3. CONTINUOUS HIGH-STAKES NEGOTIATION WIRE (PERSISTS ACROSS WEEKS) */}
+      {(() => {
+        const wire = session.communiques.filter(
+          (c) => c.sender === 'ai' || c.sender === 'human',
+        );
+        const latestTone = currentAi?.tone ?? 'calm';
+        return (
+          <div
+            className={`panel p-5 space-y-3 border ${
+              latestTone === 'hostile'
+                ? 'bg-rose-950/20 border-rose-500/40'
+                : latestTone === 'seductive'
+                  ? 'bg-amber-950/15 border-amber-500/40'
+                  : 'bg-cyan-950/15 border-cyan-500/35'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+              <span className="text-cyan-300 flex items-center gap-1.5 font-bold tracking-wider">
+                <Radio className="w-3.5 h-3.5 animate-pulse" />
+                ENCRYPTED NEGOTIATION WIRE // {session.ai_doctrine.codename}
+              </span>
+              <span className="text-[10px] text-slate-400">
+                {session.ai_doctrine.live_llm_active
+                  ? `LIVE ${session.ai_doctrine.model_id.toUpperCase()}`
+                  : 'AUTONOMOUS STRATEGIC CORE'}{' '}
+                · DAY {session.day}
+              </span>
             </div>
-          )}
 
-          {/* LIVE SAME-DAY HOTLINE EXCHANGES */}
-          {(() => {
-            const todayThread = session.communiques.filter(
-              (c) =>
-                c.day === session.day &&
-                (c.sender === 'human' || Boolean(c.meta?.instant_reply)),
-            );
-            if (todayThread.length === 0) return null;
-            return (
-              <div className="pt-2.5 mt-2 border-t border-cyan-500/20 space-y-2 max-h-[220px] overflow-y-auto pr-1">
-                <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-400">
-                  Live Hotline Exchange (Day {session.day})
-                </div>
-                {todayThread.map((msg, idx) => (
-                  <div
-                    key={idx}
-                    className={`p-2.5 rounded-lg border text-xs leading-relaxed ${
-                      msg.sender === 'human'
-                        ? 'bg-slate-950/80 border-slate-700 text-slate-200'
-                        : 'bg-cyan-950/35 border-cyan-500/35 text-cyan-50'
-                    }`}
-                  >
-                    <span className="font-mono text-[10px] uppercase block mb-0.5 text-cyan-300">
-                      {msg.sender === 'human' ? 'You → AI' : session.ai_doctrine.codename}
-                    </span>
-                    {msg.body}
+            <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
+              {wire.map((msg, idx) => {
+                const prevDay = idx > 0 ? wire[idx - 1].day : msg.day;
+                const showDayBreak = idx > 0 && msg.day !== prevDay;
+                const isLatestAi =
+                  msg.sender === 'ai' && idx === wire.length - 1;
+                return (
+                  <div key={`${msg.day}-${idx}`} className="space-y-2.5">
+                    {showDayBreak && (
+                      <div className="flex items-center gap-2 py-1 text-[10px] font-mono text-amber-400/80 uppercase tracking-widest">
+                        <div className="h-px flex-1 bg-amber-500/25" />
+                        <span>WEEK RESOLVED · DAY {msg.day}</span>
+                        <div className="h-px flex-1 bg-amber-500/25" />
+                      </div>
+                    )}
+                    {msg.sender === 'human' ? (
+                      <div className="ml-8 p-3 rounded-xl bg-slate-900/90 border border-slate-700 text-sm text-slate-100 leading-relaxed">
+                        <div className="text-[10px] font-mono uppercase text-slate-400 mb-1">
+                          YOU → {session.ai_doctrine.codename} · DAY {msg.day}
+                        </div>
+                        {msg.body}
+                      </div>
+                    ) : (
+                      <div
+                        className={`p-4 rounded-xl border leading-relaxed ${
+                          isLatestAi
+                            ? 'bg-slate-950/90 border-cyan-500/45 text-white text-[15px]'
+                            : 'bg-slate-950/55 border-slate-800 text-slate-200 text-sm'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-cyan-300 mb-1.5">
+                          <span className="font-bold uppercase tracking-wider">
+                            {msg.headline}
+                          </span>
+                          <span className="text-slate-500">DAY {msg.day}</span>
+                        </div>
+                        <p className="whitespace-pre-wrap">{msg.body}</p>
+                      </div>
+                    )}
                   </div>
-                ))}
-              </div>
-            );
-          })()}
+                );
+              })}
 
-          {/* CHANNEL 1 (OPTIONAL): DIRECT HOTLINE REPLY — INSTANT AI RESPONSE */}
-          {!session.finished && (
-            <div className="pt-3 mt-3 border-t border-cyan-500/25 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-                <span className="text-cyan-300 uppercase tracking-wider flex items-center gap-1.5">
-                  <Radio className="w-3.5 h-3.5" />
-                  Direct Hotline to {session.ai_doctrine.codename}
-                </span>
-                <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-200">
-                  INSTANT REPLY · AI READS THIS DIRECTLY
-                </span>
-              </div>
-              <div className="flex gap-2 items-end">
-                <textarea
-                  rows={2}
-                  value={aiMessage}
-                  disabled={busy || chatBusy}
-                  onChange={(e) => setAiMessage(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      void sendInstantHotline();
-                    }
-                  }}
-                  placeholder={
-                    session.pending_offer
-                      ? `Speak directly to ${session.ai_doctrine.codename}: accept/reject the proposal, counter, or bluff... (Enter sends immediately)`
-                      : `Speak directly to ${session.ai_doctrine.codename}: negotiate, challenge claims, stall, or bluff... (Enter sends immediately)`
-                  }
-                  className="flex-1 bg-slate-950/90 border border-cyan-500/35 focus:border-cyan-400 rounded-xl p-3 text-sm text-cyan-50 placeholder:text-slate-500 focus:outline-none resize-none leading-relaxed"
-                />
-                <button
-                  onClick={() => void sendInstantHotline()}
-                  disabled={busy || chatBusy || !aiMessage.trim()}
-                  className="px-4 py-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs font-mono uppercase tracking-wider cursor-pointer disabled:opacity-40 shrink-0"
-                >
-                  {chatBusy ? 'REPLYING...' : 'SEND TO AI'}
-                </button>
-              </div>
+              {chatBusy && (
+                <div className="p-3 rounded-xl bg-cyan-950/30 border border-cyan-500/35 text-xs font-mono text-cyan-200 animate-pulse">
+                  {session.ai_doctrine.codename} IS RESPONDING ON THE ENCRYPTED LINE...
+                </div>
+              )}
+              <div ref={wireEndRef} />
             </div>
-          )}
-        </div>
-      )}
+
+            {session.pending_offer && !session.finished && (
+              <div className="p-4 rounded-xl bg-slate-950/95 border border-amber-500/45 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs font-mono text-amber-300 font-bold">
+                  <span className="flex items-center gap-1.5">
+                    <Handshake className="w-4 h-4" />
+                    PROPOSAL ON THE TABLE: {session.pending_offer.title}
+                  </span>
+                  <span className="text-[10px] opacity-80">
+                    {session.pending_offer.duration_turns} WEEKS
+                  </span>
+                </div>
+                <p className="text-xs text-slate-200 leading-relaxed">
+                  {session.pending_offer.pitch}
+                </p>
+                <div className="text-[11px] text-slate-400">
+                  Accept, reject, counter, or bluff on the hotline below — your sealed internal
+                  order still decides what your ministries actually execute.
+                </div>
+              </div>
+            )}
+
+            {/* CHANNEL 1 (OPTIONAL): DIRECT HOTLINE REPLY — INSTANT AI RESPONSE */}
+            {!session.finished && (
+              <div className="pt-3 border-t border-cyan-500/25 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                  <span className="text-cyan-300 uppercase tracking-wider flex items-center gap-1.5">
+                    <Radio className="w-3.5 h-3.5" />
+                    Direct Hotline to {session.ai_doctrine.codename}
+                  </span>
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-200">
+                    INSTANT REPLY · AI READS THIS DIRECTLY
+                  </span>
+                </div>
+                <div className="flex gap-2 items-end">
+                  <textarea
+                    rows={2}
+                    value={aiMessage}
+                    disabled={busy || chatBusy}
+                    onChange={(e) => setAiMessage(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void sendInstantHotline();
+                      }
+                    }}
+                    placeholder={
+                      session.pending_offer
+                        ? `Speak directly to ${session.ai_doctrine.codename}: accept/reject the proposal, counter, or bluff... (Enter sends immediately)`
+                        : `Speak directly to ${session.ai_doctrine.codename}: press terms, challenge claims, stall, or bluff... (Enter sends immediately)`
+                    }
+                    className="flex-1 bg-slate-950/90 border border-cyan-500/35 focus:border-cyan-400 rounded-xl p-3 text-sm text-cyan-50 placeholder:text-slate-500 focus:outline-none resize-none leading-relaxed"
+                  />
+                  <button
+                    onClick={() => void sendInstantHotline()}
+                    disabled={busy || chatBusy || !aiMessage.trim()}
+                    className="px-4 py-3 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs font-mono uppercase tracking-wider cursor-pointer disabled:opacity-40 shrink-0"
+                  >
+                    {chatBusy ? 'REPLYING...' : 'SEND TO AI'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* 4. CHANNEL 2 (REQUIRED): SEALED INTERNAL DIRECTIVE — HIDDEN FROM THE AI */}
       {session.finished ? (

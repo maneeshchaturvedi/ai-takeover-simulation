@@ -252,7 +252,9 @@ def record_scene_clips(
     from playwright.sync_api import sync_playwright
 
     clips: dict[str, Path] = {}
-    viewport = {"width": 1920, "height": 1080}
+    # 1366x768 (16:9) fills the frame cleanly while preserving lg: (1024px+) side-by-side layouts;
+    # ffmpeg scales crisply to 1920x1080 with Lanczos filtering.
+    viewport = {"width": 1366, "height": 768}
 
     with sync_playwright() as p:
         launch_kwargs: dict[str, Any] = {"headless": True}
@@ -267,7 +269,7 @@ def record_scene_clips(
                 viewport=viewport,
                 device_scale_factor=1,
                 record_video_dir=str(rec_dir),
-                record_video_size=viewport,
+                record_video_size={"width": 1920, "height": 1080},
                 color_scheme="dark",
             )
             pg = ctx.new_page()
@@ -406,46 +408,47 @@ def record_scene_clips(
               <style>
                 * { box-sizing: border-box; margin: 0; padding: 0; }
                 body {
-                  width: 1920px; height: 1080px;
+                  width: 1366px; height: 768px;
                   background: radial-gradient(circle at 50% 35%, #0f1c2e 0%, #05080f 70%);
                   color: #f8fafc;
                   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
                   display: flex; flex-direction: column;
-                  align-items: center; justify-content: center; gap: 36px;
+                  align-items: center; justify-content: center; gap: 24px;
                 }
                 .badge {
                   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-                  font-size: 20px; letter-spacing: 0.25em; text-transform: uppercase;
-                  color: #22d3ee; padding: 10px 24px;
+                  font-size: 15px; letter-spacing: 0.22em; text-transform: uppercase;
+                  color: #22d3ee; padding: 8px 20px;
                   border: 1px solid rgba(34, 211, 238, 0.35);
                   background: rgba(34, 211, 238, 0.08); border-radius: 999px;
                 }
                 h1 {
-                  font-size: 86px; font-weight: 800; letter-spacing: -0.03em;
+                  font-size: 68px; font-weight: 800; letter-spacing: -0.03em;
                   background: linear-gradient(90deg, #ffffff 0%, #f59e0b 55%, #22d3ee 100%);
                   -webkit-background-clip: text; -webkit-text-fill-color: transparent;
                 }
                 .sub {
-                  font-size: 30px; color: #94a3b8; max-width: 1120px; text-align: center;
+                  font-size: 22px; color: #94a3b8; max-width: 900px; text-align: center;
                   line-height: 1.45;
                 }
                 .cmd-box {
-                  margin-top: 12px;
+                  margin-top: 8px;
                   background: #080d16; border: 1px solid rgba(245, 158, 11, 0.45);
-                  border-radius: 20px; padding: 32px 48px;
+                  border-radius: 16px; padding: 22px 32px;
                   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-                  font-size: 26px; color: #fde68a; line-height: 1.7;
+                  font-size: 16px; color: #fde68a; line-height: 1.85;
                   box-shadow: 0 25px 70px rgba(0, 0, 0, 0.65);
+                  white-space: nowrap;
                 }
                 .prompt { color: #22d3ee; user-select: none; }
                 .repo {
-                  margin-top: 8px; font-family: ui-monospace, monospace;
-                  font-size: 24px; color: #cbd5e1; letter-spacing: 0.04em;
+                  margin-top: 4px; font-family: ui-monospace, monospace;
+                  font-size: 19px; color: #cbd5e1; letter-spacing: 0.04em;
                 }
-                .pills { display: flex; gap: 18px; margin-top: 6px; }
+                .pills { display: flex; gap: 14px; margin-top: 4px; }
                 .pill {
-                  font-family: ui-monospace, monospace; font-size: 18px; color: #94a3b8;
-                  padding: 8px 18px; border-radius: 10px;
+                  font-family: ui-monospace, monospace; font-size: 14px; color: #94a3b8;
+                  padding: 6px 14px; border-radius: 8px;
                   background: rgba(15, 23, 42, 0.9); border: 1px solid #1e293b;
                 }
               </style>
@@ -506,7 +509,7 @@ def build_final_video(
         # Trim/pad video to exact target duration, normalize 1920x1080 @ 30fps,
         # and mux the scene's narration audio (with 0.35s lead-in padding).
         vf = (
-            f"scale=1920:1080:force_original_aspect_ratio=decrease,"
+            f"scale=1920:1080:flags=lanczos:force_original_aspect_ratio=decrease,"
             f"pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=#05080f,"
             f"fps=30,tpad=stop_mode=clone:stop_duration=4,trim=0:{target_dur:.3f},"
             f"setpts=PTS-STARTPTS"
